@@ -1,0 +1,38 @@
+{
+"type": "catalogue",
+"project": "rinap/rinap4",
+"members": {
+"Q003242": {
+"langs": "0x08000000",
+"project": "rinap/rinap4",
+"cdli_id": "P462863",
+"collection": "British Museum, London, UK",
+"credits": "Created by Erle Leichty, Jamie Novotny, and the Royal Inscriptions of the Neo-Assyrian Period (RINAP) Project, 2011, 2017. Lemmatized by Jamie Novotny, 2010, and updated by him, 2017, for the Munich Open-access Cuneiform Corpus Initiative (MOCCI), a corpus-building initiative funded by LMU Munich and the Alexander von Humboldt Foundation (through the establishment of the Alexander von Humboldt Chair for Ancient History of the Near and Middle East) and based at the Historisches Seminar - Abteilung Alte Geschichte of Ludwig-Maximilians-Universität München. The annotated edition is released under the Creative Commons Attribution Share-Alike license 3.0. Please cite this page as http://oracc.org/rinap/Q003242/.",
+"date_of_origin": "688-681",
+"designation": "Esarhaddon 013",
+"display_name": "RINAP 4 013",
+"dynastic_seat": "Assyria",
+"exemplars": "BM 134446 (1932-12-12, 0441; TM 1931-2, 24)",
+"genre": "Royal Inscription",
+"id_composite": "Q003242",
+"language": "Akkadian",
+"material": "clay",
+"object_type": "cylinder",
+"period": "Neo-Assyrian",
+"pleiades_id": "874621",
+"popular_name": "Nineveh J",
+"primary_publication": "Esarhaddon 013",
+"provenience": "Kuyunjik (Nineveh)",
+"pleiades_coord": "[43.151937,36.358684]",
+"ruler": "Esarhaddon",
+"script": "Neo-Assyrian",
+"script_remarks": "inscribed",
+"script_type": "Cuneiform",
+"subgenre": "Esarhaddon",
+"supergenre": "LIT",
+"trans": [
+"en"
+]
+}
+}
+}

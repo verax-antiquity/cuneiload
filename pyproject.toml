@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cuneiload"
+version = "1.0.0"
+description = "Load Oracc cuneiform corpora into tidy texts / words / signs tables"
+readme = "README.md"
+requires-python = ">=3.9"
+license = {text = "Apache-2.0"}
+classifiers = ["License :: OSI Approved :: Apache Software License", "Programming Language :: Python :: 3"]
+dependencies = ["pandas>=1.5", "pyarrow>=10", "cryptography>=3.4"]   # cryptography: Oracc certificate fallback
+
+[project.optional-dependencies]
+certs = ["certifi"]
+test = ["pytest"]
+
+[project.scripts]
+cuneiload = "cuneiload.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["cuneiload*"]
