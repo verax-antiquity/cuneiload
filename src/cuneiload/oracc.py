@@ -201,14 +201,19 @@ def drop_superseded(t):
 
 def drop_shared(t):
     """Some tablets are edited in two projects (e.g. cams/gkab and atae/huzirina). Keep the copy from the
-    project listed first and drop the rest, so each tablet is counted once. Prints what it drops."""
+    project listed first and drop the rest, so each tablet is counted once. A copy with no words (a catalogue
+    entry only) is kept only if no project has words for that tablet. Prints what it drops."""
     x = t["texts"]
+    has = t["words"][["source", "text_id", "project"]].drop_duplicates().assign(_empty=False)
+    x = x.merge(has, on=["source", "text_id", "project"], how="left")
+    x["_empty"] = x["_empty"].isna()
+    x = x.sort_values("_empty", kind="stable").drop(columns="_empty")
     first = x.drop_duplicates(["source", "text_id"])[["source", "text_id", "project"]]
     dup = x[x.duplicated(["source", "text_id"])]
     if len(dup):
         print(f"shared texts: kept 1 copy of {dup.text_id.nunique()} texts edited in more than one project; dropped",
               dup.project.value_counts().to_dict())
-        t["texts"] = x.drop_duplicates(["source", "text_id"])
+        t["texts"] = t["texts"].merge(first, on=["source", "text_id", "project"]).reset_index(drop=True)
         for k in ("words", "signs"):
             m = t[k].merge(first, on=["source", "text_id"], suffixes=("", "_keep"))
             t[k] = m[m.project == m.project_keep].drop(columns="project_keep").reset_index(drop=True)
@@ -266,7 +271,7 @@ def load_cached(cache=core.DEFAULT_CACHE, prefer=("rinap/", "saao/"), **kw):
 def load(projects, cache=core.DEFAULT_CACHE, download_missing=True, validate=True, keep_superseded=False,
          keep_shared=False):
     """Load several Oracc projects (e.g. 'rinap/rinap4', 'saao/saa01') into one set of tables.
-    A tablet edited in more than one project is kept once (first project listed wins) unless keep_shared=True."""
+    A tablet edited in more than one project is kept once (the first project listed that has words for it wins) unless keep_shared=True."""
     parts = []
     for p in projects:
         zp = zip_path(p, cache)

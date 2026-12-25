@@ -41,14 +41,19 @@ def broad_genre(texts):
 BILINGUAL_MIN = 0.10
 
 
-def bilingual(words):
+def bilingual(words, texts=None):
     """Texts where at least 10% of lemmatised words are Sumerian (sux*) as well as some Akkadian: mostly
-    interlinear Sumerian-Akkadian texts, whose Akkadian lines translate the Sumerian and are spelled out."""
+    interlinear Sumerian-Akkadian texts, whose Akkadian lines translate the Sumerian and are spelled out.
+    Pass `texts` to leave administrative records unflagged: they mix in Sumerian terms but translate nothing."""
     w = words[words.lemma.notna()]
     lang = w.language.fillna("")
     g = pd.DataFrame({"text_id": w.text_id, "sux": lang.str.startswith("sux"), "akk": lang.str.startswith("akk")})
     g = g.groupby("text_id").agg(sux=("sux", "mean"), akk=("akk", "any"))
-    return g.assign(bilingual=(g.sux >= BILINGUAL_MIN) & g.akk)[["bilingual"]].reset_index()
+    g["bilingual"] = (g.sux >= BILINGUAL_MIN) & g.akk
+    if texts is not None:
+        b = texts if "genre_broad" in texts else broad_genre(texts)
+        g.loc[g.index.isin(b.text_id[b.genre_broad.eq("Administrative")]), "bilingual"] = False
+    return g[["bilingual"]].reset_index()
 
 
 # ---------- places ----------

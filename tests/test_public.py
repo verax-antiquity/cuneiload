@@ -163,3 +163,24 @@ def test_places():
     r = places(t)
     assert r.place.tolist()[:3] == ["Nineveh", "Nineveh", "Ugarit"] and pd.isna(r.place[3])
     assert r.place_lat[1] == 36.36 and r.coord_source.tolist()[:3] == ["oracc", "oracc", "added"]
+
+
+def test_drop_shared_prefers_copy_with_words():
+    import pandas as pd
+    from cuneiload.oracc import drop_shared
+    tx = pd.DataFrame({"source": "oracc", "text_id": ["P1", "P1", "P2", "P2", "P3", "P3"], "project": ["a", "b"] * 3})
+    w = pd.DataFrame({"source": "oracc", "text_id": ["P1", "P2", "P2"], "project": ["b", "a", "b"], "word_index": 0})
+    t = drop_shared({"texts": tx, "words": w, "signs": w.assign(sign_index=0)})
+    kept = dict(zip(t["texts"].text_id, t["texts"].project))
+    assert kept == {"P1": "b", "P2": "a", "P3": "a"}      # empty first copy loses; else first wins
+    assert sorted(zip(t["words"].text_id, t["words"].project)) == [("P1", "b"), ("P2", "a")]
+    assert len(t["signs"]) == 2 and list(t["texts"].columns) == list(tx.columns)
+
+
+def test_bilingual_leaves_administrative_unflagged():
+    import pandas as pd
+    from cuneiload.labels import bilingual
+    w = pd.DataFrame({"text_id": ["A", "A", "L", "L"], "lemma": "x", "language": ["sux", "akk"] * 2})
+    tx = pd.DataFrame({"text_id": ["A", "L"], "genre_broad": ["Administrative", "Literary"]})
+    assert bilingual(w).bilingual.tolist() == [True, True]
+    assert bilingual(w, tx).set_index("text_id").bilingual.to_dict() == {"A": False, "L": True}

@@ -45,7 +45,7 @@ Zips are cached in `data/oracc/` (set `CUNEILOAD_CACHE` or `--cache` to change t
 - **Damage:** `missing` = restored by the editor (square brackets); `damaged` = partly preserved (half brackets). A word takes its worst sign.
 - **Sign flags:** `?` queried, `*` collated, `!` emended.
 - **One written word with two lemmas** (e.g. `{LU₂}EN.NAM` = *bēl pīhāti* "governor") gives two `words` rows with the same `word_ref`; the signs attach to the first row only.
-- **Tablets in more than one project** are kept once: the first project in your list wins. Pass `keep_shared=True` to `load` to keep every copy.
+- **Tablets in more than one project** are kept once: the first project in your list that has words for the tablet wins. Pass `keep_shared=True` to `load` to keep every copy.
 - **SAAo letters edited in two volumes:** the later edition is kept, and the earlier one has `texts.superseded_by` set (`keep_superseded=True` keeps both).
 - **Catalogue-only projects** (texts listed with no edition) give `texts` rows with `has_edition = False` and no words.
 - Ambiguous lemmatisations: the first choice is kept.
