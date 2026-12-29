@@ -1,4 +1,4 @@
-import glob, json, os, sys, types, zipfile
+import glob, json, os, shutil, sys, types, zipfile
 import pandas as pd, pytest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 import cuneiload as cl
@@ -15,7 +15,7 @@ def cache(tmp_path_factory):
         with zipfile.ZipFile(zp, "w") as z:
             for f in os.listdir(d): z.write(os.path.join(d, f), f"{proj}/{'' if f in ('metadata.json', 'catalogue.json') else 'corpusjson/'}{f}")
             z.writestr(f"{proj}/gloss-akk.json", json.dumps({"lang": "akk", "entries": [{"cf": "šarru", "gw": "king", "pos": "N", "icount": "3", "forms": [{"n": "LUGAL", "icount": "2"}, {"n": "šar-ru", "icount": "1"}]}]}))
-    return c
+    shutil.copytree(os.path.join(FIX, "cdli"), os.path.join(c, "cdli")); return c
 
 
 @pytest.fixture(scope="session")

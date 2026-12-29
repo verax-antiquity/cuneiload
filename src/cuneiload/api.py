@@ -5,9 +5,10 @@
     available()                  names that can be loaded
     fetch(item, cache)           download one item, unless it is in the cache; returns its path
     read(item, cache)            one item from the cache as the five tables of schema.py
+    read_many(items, cache)      optional: several items at once, where reading them one by one would be slow
     tidy(tables, **options)      optional: rules this source needs once all its items are together
     cached(cache)                items already downloaded"""
-from . import core, oracc, schema
+from . import cdli, core, oracc, schema
 
 SOURCES = {}
 
@@ -20,6 +21,7 @@ def register(module):
 
 
 register(oracc)
+register(cdli)
 
 
 def split(name):
@@ -44,13 +46,12 @@ def load(*names, cache=None, download=True, options=None):
     for n in names: m, i = split(n); items.setdefault(m.NAME, []); items[m.NAME] += [i] if i not in items[m.NAME] else []
     parts = []
     for s, mine in items.items():
-        m = SOURCES[s]; got = []
+        m = SOURCES[s]
         for i in mine:
-            if i not in m.cached(cache):
-                if not download: raise FileNotFoundError(f"{s}:{i} is not in the cache {cache!r}")
-                m.fetch(i, cache)
-            got.append(m.read(i, cache))
-        t = schema.concat(got); parts.append(m.tidy(t, **(options or {}).get(s, {})) if hasattr(m, "tidy") else t)
+            if i in m.cached(cache): continue
+            if not download: raise FileNotFoundError(f"{s}:{i} is not in the cache {cache!r}")
+            m.fetch(i, cache)
+        t = schema.concat([m.read_many(mine, cache)] if hasattr(m, "read_many") else [m.read(i, cache) for i in mine]); parts.append(m.tidy(t, **(options or {}).get(s, {})) if hasattr(m, "tidy") else t)
     return schema.validate(schema.concat(parts))
 
 

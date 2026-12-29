@@ -3,7 +3,7 @@ import pytest
 import cuneiload as cl
 from cuneiload import schema
 
-ITEMS = ["oracc:saao/saa01", "oracc:rinap/rinap4", "toy:one"]
+ITEMS = ["oracc:saao/saa01", "oracc:rinap/rinap4", "cdli:P270838", "cdli:all", "toy:one"]
 
 
 @pytest.mark.parametrize("item", ITEMS)

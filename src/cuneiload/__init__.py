@@ -7,6 +7,6 @@
     cl.versions(t)                                           # what was loaded, to cite
 """
 __version__ = "2.0.0.dev0"
-from . import legacy, oracc, schema, text
+from . import cdli, legacy, oracc, schema, text
 from .api import SOURCES, available, cached, load, register, versions
 from .schema import validate
