@@ -44,3 +44,9 @@ def test_damage_faults_found_by_checking():
     assert cdli.parse_line("a-ku-u-n-v", "peo")[0][0][0] == "a-ku-u-n-v" and cdli.parse_line("lugal_ ba")[1] == ["_"]
     w = cdli.parse_line("lugal{{%a la-ba#}} ba")[0]; assert [x[3] for x in w] == [None, "akk", None]
     e = cdli.parse_text("P1", ["&P1", "@tablet", "@obverse", "1. a", "@envelope", "@obverse", "1. a"])[0]; assert [x[5] for x in e] == ["o 1", "envelope o 1"]
+
+
+def test_a_number_that_occurs_twice(tmp_path):
+    d = tmp_path / "cdli"; d.mkdir(); (d / cdli.CAT).write_text("id_text,designation\n1,x\n"); (d / cdli.ATF).write_text("&P000001 = x\n1. a\n\n&P000001 = x\n#atf: lang akk\n1. ba\n2. bu\n\n&P000002 = y\n1. a\n")
+    t = cl.load("cdli:all", cache=str(tmp_path), download=False); assert list(t["words"].form) == ["ba", "bu", "a"]; assert list(cl.load("cdli:akk", cache=str(tmp_path), download=False)["texts"].text_id) == ["P000001"]
+    assert any("occurs 2 times" in x[2] for x in cdli.not_understood(cache=str(tmp_path)))

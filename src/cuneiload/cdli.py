@@ -1,5 +1,4 @@
-"""CDLI (cdli.earth): the public bulk copy of its transliterations and catalogue. Items: a tablet number ("P270838"), a language ("akk", "sux", ...) or "all"
-("all" is 135,000 texts and some 7 million words: it needs several GB of memory).
+"""CDLI (cdli.earth): the public bulk copy of its transliterations and catalogue. Items: a tablet number ("P270838"), a language ("akk", "sux", ...) or "all".
 
 CDLI writes in ASCII (sz, s, , t, , e2) and marks word-signs with _underscores_. Both are turned into the notation Oracc uses, so that one
 search works on both: sz -> š, e2 -> e₂, _lugal_ -> LUGAL, {disz} before a name -> {m}. CDLI's own lines are kept, unchanged, in texts.raw.
@@ -177,6 +176,24 @@ def _fingerprint(path):
     with open(path, "rb") as f: return "sha256:" + hashlib.file_digest(f, "sha256").hexdigest()[:16]
 
 
+def _twice(path):
+    """Numbers that occur more than once, and which copy to take: the one with most lines. {number: (copy, copies)}"""
+    seen = {}
+    for tid, lines in _heads(path): seen.setdefault(tid, []).append(lines)
+    return {t: (n.index(max(n)), len(n)) for t, n in seen.items() if len(n) > 1}
+
+
+def _heads(path):
+    cur, n = None, 0
+    with open(path, encoding="utf-8", errors="replace") as f:
+        for l in f:
+            if l[0] == "&":
+                if cur: yield cur, n
+                m = _TEXT.match(l); cur, n = m[1] if m else None, 0
+            elif l[0] not in "#$@>|\n": n += 1
+    if cur: yield cur, n
+
+
 def _blocks(path, want):
     cur, rows = None, []
     with open(path, encoding="utf-8", errors="replace") as f:
@@ -188,34 +205,54 @@ def _blocks(path, want):
     if cur: yield cur, rows
 
 
-def read_many(items, cache=core.DEFAULT_CACHE):
-    """Several tablets in one pass over the files."""
-    every, langs = "all" in items, set(items) & set(LANGS); want = set(items) - langs; words, signs, texts, seen, W, S = [], [], {}, set(), [], []; d = folder(cache)
-
-    def pack(least=0):                        # rows are packed as we go, to save memory
-        if len(signs) > least: W.append(pd.DataFrame(words, columns=schema.WORDS)); S.append(pd.DataFrame(signs, columns=schema.SIGNS)); words.clear(); signs.clear()
-    for tid, lines in _blocks(os.path.join(d, ATF), None if every or langs else want):
-        if not every and tid not in want and _language(lines) not in langs: continue
-        if tid in seen: continue                 # a few numbers occur twice; the first is kept
-        seen.add(tid); w, s, lang, odd = parse_text(tid, lines); words.extend(w); signs.extend(s); pack(300000); name = _TEXT.match(lines[0])
-        texts[tid] = {"designation": name[2].strip() or None, "language": lang, "has_edition": bool(w), "raw": {"atf": "\n".join(lines)}}
-    pack(); csv.field_size_limit(min(sys.maxsize, 2**31 - 1))
-    with open(os.path.join(d, CAT), encoding="utf-8", errors="replace", newline="") as f:
-        for r in csv.DictReader(f):
-            tid = "P" + (r.get("id_text") or "").strip().zfill(6)
-            if every or tid in want or tid in texts:
-                t = texts.setdefault(tid, {"has_edition": False, "raw": {}}); t["raw"]["catalogue"] = {k: v for k, v in r.items() if k and v}
-                for k, c in CAT_MAP.items(): t[c] = r.get(k) or t.get(c)
-    if want - {"all"} - set(texts): raise KeyError(f"not in CDLI's bulk copy: {sorted(want - {"all"} - set(texts))[:5]}")
-    T = [{"source": SOURCE, "project": SOURCE, "text_id": k, "cdli_id": k if k[0] == "P" else None, "url": f"https://cdli.earth/{k}"} | v | {"raw": json.dumps(v["raw"], ensure_ascii=False)} for k, v in texts.items()]
-    about = {"source": SOURCE, "project": SOURCE, "snapshot": _fingerprint(os.path.join(d, ATF)), "licence": LICENCE, "licence_url": "https://cdli.earth/terms-of-use", "url": "https://github.com/cdli-gh/data", "notes": NOTES} | {f"records_{x}": x in ("signs", "sign_types", "damage") for x in schema.CAN_RECORD}
-    t = {"texts": pd.DataFrame(T).reindex(columns=schema.TEXTS), "words": pd.concat(W, ignore_index=True) if W else schema.empty("words"), "lemmas": schema.empty("lemmas"), "signs": pd.concat(S, ignore_index=True) if S else schema.empty("signs"), "sources": pd.DataFrame([about])[schema.SOURCES]}
-    return t
+PART = 5000                                       # texts in a saved piece
 
 
-def read(item, cache=core.DEFAULT_CACHE): return read_many([item], cache)
+def files(item, cache=core.DEFAULT_CACHE): return [os.path.join(folder(cache), f) for f in (ATF, CAT)]
+
+
+def _catalogue(path):
+    """{tablet: its filled catalogue cells, as JSON}"""
+    csv.field_size_limit(min(sys.maxsize, 2**31 - 1))
+    with open(path, encoding="utf-8", errors="replace", newline="") as f: return {"P" + (r.get("id_text") or "").strip().zfill(6): json.dumps({k: v for k, v in r.items() if k and v}, ensure_ascii=False) for r in csv.DictReader(f)}
+
+
+def _tables(texts, words, signs, about):
+    T = []
+    for tid, t, cat in texts:
+        c = json.loads(cat) if cat else None; raw = t.pop("raw") | ({"catalogue": c} if c else {})
+        T.append({"source": SOURCE, "project": SOURCE, "text_id": tid, "cdli_id": tid if tid[0] == "P" else None, "url": f"https://cdli.earth/{tid}"} | t | {v: (c or {}).get(k) or t.get(v) for k, v in CAT_MAP.items()} | {"raw": json.dumps(raw, ensure_ascii=False)})
+    return {"texts": pd.DataFrame(T).reindex(columns=schema.TEXTS), "words": pd.DataFrame(words, columns=schema.WORDS), "lemmas": schema.empty("lemmas"), "signs": pd.DataFrame(signs, columns=schema.SIGNS), "sources": pd.DataFrame([about])[schema.SOURCES]}
+
+
+def parts(cache=core.DEFAULT_CACHE):
+    """All of CDLI, a piece at a time, with each text's language as marked in the transliteration. Tablets only in the catalogue come last."""
+    atf, cat = files(None, cache); C = _catalogue(cat); twice = _twice(atf); at, seen, texts, words, signs, tags = {}, set(), [], [], [], []
+    about = {"source": SOURCE, "project": SOURCE, "snapshot": _fingerprint(atf), "licence": LICENCE, "licence_url": "https://cdli.earth/terms-of-use", "url": "https://github.com/cdli-gh/data", "notes": NOTES} | {f"records_{x}": x in ("signs", "sign_types", "damage") for x in schema.CAN_RECORD}
+    def out(): return _tables(texts, words, signs, about), pd.DataFrame(tags, columns=["text_id", "marked"], dtype="str")
+    for tid, lines in _blocks(atf, None):
+        if tid in twice:                          # 50 or so numbers occur twice: the longer copy is kept
+            at[tid] = at.get(tid, -1) + 1
+            if at[tid] != twice[tid][0]: continue
+        seen.add(tid); w, s, lang, _ = parse_text(tid, lines); words += w; signs += s; tags.append((tid, lang))
+        texts.append((tid, {"designation": _TEXT.match(lines[0])[2].strip() or None, "language": lang, "has_edition": bool(w), "raw": {"atf": "\n".join(lines)}}, C.pop(tid, None)))
+        if len(texts) == PART: yield out(); texts, words, signs, tags = [], [], [], []
+    for tid in list(C):
+        if tid in seen: continue
+        texts.append((tid, {"has_edition": False, "raw": {}}, C.pop(tid))); tags.append((tid, None))
+        if len(texts) == 10 * PART: yield out(); texts, words, signs, tags = [], [], [], []
+    if texts: yield out()
+
+
+def select(tags, items):
+    """The tablets the items stand for; None for all."""
+    if "all" in items: return None
+    langs = set(items) & set(LANGS); want = set(items) - langs; lost = want - set(tags.text_id)
+    if lost: raise KeyError(f"not in CDLI's bulk copy: {sorted(lost)[:5]}")
+    return want | set(tags.text_id[tags.marked.isin(langs)])
 
 
 def not_understood(items=("all",), cache=core.DEFAULT_CACHE):
     """[(tablet, line, what)] for every line the reader could not fully read."""
-    want = None if "all" in items else set(items); return [x for tid, lines in _blocks(os.path.join(folder(cache), ATF), want) for x in parse_text(tid, lines)[3]]
+    want = None if "all" in items else set(items); atf = os.path.join(folder(cache), ATF)
+    return [(t, "", f"the number occurs {n} times; only copy {k + 1} is loaded") for t, (k, n) in _twice(atf).items() if want is None or t in want] + [x for tid, lines in _blocks(atf, want) for x in parse_text(tid, lines)[3]]

@@ -4,13 +4,13 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "cuneiload"
-version = "2.1.0.dev0"
+version = "2.2.0.dev0"
 description = "Cuneiform texts from any source, in one set of tables"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 license = {text = "Apache-2.0"}
 classifiers = ["License :: OSI Approved :: Apache Software License", "Programming Language :: Python :: 3"]
-dependencies = ["pandas>=1.5", "pyarrow>=10", "cryptography>=3.4"]   # cryptography: Oracc certificate fallback
+dependencies = ["pandas>=3", "pyarrow>=16", "cryptography>=3.4"]   # cryptography: Oracc certificate fallback
 
 [project.optional-dependencies]
 certs = ["certifi"]

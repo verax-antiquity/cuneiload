@@ -33,6 +33,24 @@ cl.oracc.glossary("saao/saa01")                         # headwords and every sp
 cl.versions(t)                                          # what was loaded and when it was built, to cite
 ```
 
+## Big loads
+The first time you load something, it is read from the raw files and a compact copy is saved in `<cache>/store`. For CDLI this takes about 3 minutes and 1.4 GB of memory, once. After that only what you ask for is read:
+
+```python
+cl.load("cdli:all", where={"period": "Old Babylonian", "genre": ["Letter", "Legal"]})   # columns of texts that begin so
+cl.load("cdli:all", raw=False)                  # without the source's own text: the smallest whole load
+for t in cl.batches("cdli:all", texts=2000):    # whole texts, a batch at a time
+    ...
+```
+
+| CDLI, after the first time | time | highest memory | the tables themselves |
+|---|---|---|---|
+| everything (353,000 texts, 6.8 million words) | 14 s | 2.9 GB | 0.9 GB |
+| everything, `raw=False` | 13 s | 2.6 GB | 0.5 GB |
+| everything, in batches | 30 s | 0.6 GB | |
+
+Columns with much repetition come as **pandas categories**. They compare, filter and group like strings, but a value that is not in the list cannot be assigned, and `+` does not join them: use `df.col.astype(str)`, or load with `compact=False`.
+
 Command line:
 ```bash
 cuneiload sources
@@ -66,7 +84,8 @@ Use **sub-project** names (`rinap/rinap4`, `saao/saa01`): umbrella projects can 
 - **More flags:** `<` supplied by the editor, `<<` to be deleted, `(` a sign that may not be there, `...` a break of unknown length.
 - **Sumerian:** word-signs are not marked, so nearly all signs are `syllabic`. In some Sumerian texts CDLI's underscores mean Akkadian words instead; these come out as word-signs.
 - **Mistakes in the source:** about 4,100 lines have an unpaired `_`, so which words are word-signs is a guess there. `cl.cdli.not_understood()` lists them, and the 126 lines that could not be read.
-- **`cdli:all` needs a lot of memory** (not tried; `cdli:akk`, 22,000 texts, took 2.5 GB). Load by language or by number.
+- **About 50 tablet numbers occur twice** in the file. The longer copy is kept, and `not_understood()` lists them.
+- **`cdli:all` also has about 218,000 tablets known only from the catalogue** (`has_edition` is False).
 - The same tablet in Oracc and CDLI is two editions and often reads differently. Both are kept. Link them by `texts.cdli_id`.
 
 ## Not included

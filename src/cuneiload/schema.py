@@ -71,6 +71,11 @@ def validate(tables):
     return tables
 
 
+def plain(df):
+    """Categories back to ordinary strings."""
+    return df.astype({c: object for c in df if isinstance(df[c].dtype, pd.CategoricalDtype)})
+
+
 def to_parquet(tables, outdir):
     os.makedirs(outdir, exist_ok=True)
     for name in COLUMNS: tables[name].to_parquet(os.path.join(outdir, f"{name}.parquet"), index=False)

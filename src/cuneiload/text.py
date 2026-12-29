@@ -1,7 +1,7 @@
 """Plain-text views of loaded tables, and export to CoNLL-U."""
 import pandas as pd
 
-from .schema import KEY
+from .schema import KEY, plain
 
 FIELDS = {"form": "form", "lemma": "lemma", "norm": "norm"}
 
@@ -9,7 +9,7 @@ FIELDS = {"form": "form", "lemma": "lemma", "norm": "norm"}
 def first_lemmas(tables, words):
     """Written words with their first dictionary word beside them (columns lemma, guideword, pos, norm)."""
     l = tables["lemmas"]; l = l[(l.lemma_index == 0) & l.text_id.isin(set(words.text_id))]
-    return words.merge(l[KEY + ["word_index", "lemma", "guideword", "pos", "norm"]], on=KEY + ["word_index"], how="left")
+    return plain(words).merge(plain(l[KEY + ["word_index", "lemma", "guideword", "pos", "norm"]]), on=KEY + ["word_index"], how="left")
 
 
 def lines(tables, text_id, field="form", missing="_", project=None, source=None):

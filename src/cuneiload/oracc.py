@@ -134,6 +134,9 @@ def parse_text(doc, project):
 
 
 # ---------- project ----------
+def files(project, cache=core.DEFAULT_CACHE): return [zip_path(project, cache)]
+
+
 def read(project, cache=core.DEFAULT_CACHE): return read_project(zip_path(project, cache), project)
 
 
