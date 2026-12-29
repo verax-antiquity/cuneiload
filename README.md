@@ -1,6 +1,6 @@
 # cuneiload
 
-Loads cuneiform texts into one set of tables (pandas DataFrames, also written as Parquet), whatever the source. This version reads [Oracc](https://oracc.museum.upenn.edu). CDLI is next.
+Loads cuneiform texts into one set of tables (pandas DataFrames, also written as Parquet), whatever the source. This version reads [Oracc](https://oracc.museum.upenn.edu) (expert editions with dictionary words) and [CDLI](https://cdli.earth) (about 135,000 transliterations, all periods, no dictionary words).
 
 | table | one row per | main columns |
 |---|---|---|
@@ -22,6 +22,7 @@ pip install .
 import cuneiload as cl
 
 cl.available("oracc")                                   # what can be loaded
+c = cl.load("cdli:P270838", "cdli:akk")                 # tablets by number, or every Akkadian text
 t = cl.load("oracc:rinap/rinap4", "oracc:saao/saa01")   # downloads once, then reads from the cache
 t["words"].head()
 
@@ -59,12 +60,23 @@ Use **sub-project** names (`rinap/rinap4`, `saao/saa01`): umbrella projects can 
 - **Catalogue-only projects** (texts listed with no edition) give `texts` rows with `has_edition = False` and no words.
 - Ambiguous lemmatisations: the first choice is kept.
 
+## What the CDLI source decides for you
+- **Where it comes from:** CDLI's bulk copy on GitHub (240 MB, downloaded once). Its README gives August 2022 as the last update. CDLI's site asks programs not to fetch its text files one by one, and this package does not.
+- **Notation** is turned into Oracc's, so one search works on both: `sz` is `š`, `e2` is `e₂`, `_lugal_` is `LUGAL`, `{disz}` before a name is `{m}`. The original lines are in `texts.raw`.
+- **More flags:** `<` supplied by the editor, `<<` to be deleted, `(` a sign that may not be there, `...` a break of unknown length.
+- **Sumerian:** word-signs are not marked, so nearly all signs are `syllabic`. In some Sumerian texts CDLI's underscores mean Akkadian words instead; these come out as word-signs.
+- **Mistakes in the source:** about 4,100 lines have an unpaired `_`, so which words are word-signs is a guess there. `cl.cdli.not_understood()` lists them, and the 126 lines that could not be read.
+- **`cdli:all` needs a lot of memory** (not tried; `cdli:akk`, 22,000 texts, took 2.5 GB). Load by language or by number.
+- The same tablet in Oracc and CDLI is two editions and often reads differently. Both are kept. Link them by `texts.cdli_id`.
+
 ## Not included
 - **Translations.** They are not in Oracc's JSON downloads, and their licence is unclear (the data files say CC0, while the web pages say CC BY-SA 3.0).
-- **Other sources** (CDLI, eBL): to be added one version at a time.
+- **Other sources** (eBL, Hittite): to be added one version at a time.
 
 ## Code licence
 Apache License 2.0 (see `LICENSE`). The three test texts in `tests/fixtures/` are Oracc editions under CC BY-SA 3.0 (see `tests/fixtures/README.md`).
 
 ## Data licence
+CDLI: "may be freely copied, aggregated and re-used according to common and fair academic practice"; mention CDLI and https://cdli.earth.
+
 Oracc project data is published by each project. Check `licence` in the `sources` table, and cite the project and its build date (`cl.versions(t)`).

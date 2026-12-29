@@ -13,12 +13,16 @@ ABOUT = "Cuneiform Digital Library Initiative: transliterations and catalogue, a
 BASE_URL = "https://media.githubusercontent.com/media/cdli-gh/data/master/"
 ATF, CAT = "cdliatf_unblocked.atf", "cdli_cat.csv"
 LICENCE = "May be freely copied, aggregated and re-used according to common and fair academic practice; mention CDLI and https://cdli.earth"
-NOTES = "CDLI's bulk copy on GitHub; its README gives August 2022 as the last update. Sign types follow CDLI's own _marks_; in Sumerian texts word-signs are not marked."
+NOTES = "CDLI's bulk copy on GitHub; its README gives August 2022 as the last update. Sign types follow CDLI's own _marks_; in Sumerian texts word-signs are not marked, and _underscores_ there sometimes mean Akkadian words instead."
 CAT_MAP = {"designation": "designation", "language": "language", "period": "period", "genre": "genre", "subgenre": "subgenre", "provenience": "provenience", "dates_referenced": "date_of_origin"}
 _TEXT, _LINE = re.compile(r"&([PQXS]\d+)\s*=?\s*(.*)"), re.compile(r"(\S+?)\.(?:\s+(.*)|$)|(\d+['’]?(?:\.[a-z]\d*)*)(?:\s*\.|\s)\s*(.*)")      # "2.b1. text"; a few lack the stop or the space
+_SIGN = re.compile(r"\((?:\||[A-ZŠ])")
 _CASE = re.compile(r"\)(?:[a-z]\d*(?=\s|$))?")                              # (EN~a TI)a: the letter names a sub-case, not a sign
 _VALUE = re.compile(r"[^\W\d_]?[^\s\-.+:{}\[\]#?!*<>_|()⌈⌉⸢⸣˹˺=;%]*")
-_NUM = re.compile(r"(?:n|N|x|\d+(?:/\d+)?)\([^()]*\)|\d+(?:/\d+)?(?![^\s\-.{}\[\]#?!*<>_+:])")
+_NUM = re.compile(r"(?:n|N|x|\d+(?:/\d+)?)\([a-zšN][^()]*\)|\d+(?:/\d+)?(?![^\s\-.{}\[\]#?!*<>_+:])")
+_LISTS = r"(?:M|ZATU|LAK|ABZ|BAU|REC|RSP|KWU|HZL|ELLES)(?=\d{2})"      # sign lists: M297 is a catalogue number, not a sign with an index
+_SHIFT = {"a": "akk", "n": "akk", "s": "sux", "e": "sux", "es": "sux"}
+_MARK1, _MARK2 = re.compile(r"(\d)([#?!*]+)(\([a-zN][^()\s]*\))"), re.compile(r"(\d\([a-zN][^()\s#?!*]*)([#?!*]+)\)")
 _SUB = str.maketrans("0123456789", "₀₁₂₃₄₅₆₇₈₉")
 _SIDES = {"obverse": "o", "reverse": "r", "left": "l.e.", "right": "r.e.", "top": "t.e.", "bottom": "b.e."}
 
@@ -51,14 +55,16 @@ def number(v):
 def letters(v, upper=False):
     """CDLI's ASCII letters in Oracc's notation: szu2 -> šu₂."""
     for a, b in (("sz", "š"), ("SZ", "Š"), ("s,", "ṣ"), ("S,", "Ṣ"), ("t,", "ṭ"), ("h,", "ḫ"), ("H,", "Ḫ"), ("T,", "Ṭ"), ("s'", "ś"), ("S'", "Ś"), ("'", "ʾ")): v = v.replace(a, b)
-    v = re.sub(r"(?<=[^\W\d_])(\d+)", lambda m: m[1].translate(_SUB), v); v = re.sub(r"(?<=[^\W\d_])x$", "ₓ", v) if len(v) > 1 and not v.startswith("|") else v
+    v = re.sub(r"\d*\(N\d+\)|" + _LISTS + r"\d+|(?<=[^\W\d_])\d+", lambda m: m[0] if not m[0].isdigit() else m[0].translate(_SUB), v)
+    if v.startswith("|"): v = re.sub(r"(?<=[\w)₀-₉])x(?=[\w(])", "×", v)
+    v = re.sub(r"(?<=[^\W\d_])x$", "ₓ", v) if len(v) > 1 and not v.startswith("|") else v
     return v.upper() if upper else v
 
 
-def parse_line(text, state=None):
+def parse_line(text, main=None):
     """One line's words: [(form, damage, signs, language shift)], and the pieces not understood. signs: [(value, type, damage, flags, None)]."""
-    text = re.sub(r"\(\$.*?\$\)|\(#.*?#\)", " ", text.replace("\xa0", " ").replace("…", "...").replace("\u2028", " ")); words, odd = [], []
-    miss = half = logo = doubt = False; det = omit = None; lang = None; i, n = 0, len(text); signs, form, sep = [], "", ""
+    text = re.sub(r"\(\$.*?\$\)|\(#.*?#\)", " ", text.replace("\xa0", " ").replace("…", "...").replace("\u2028", " ").replace("–", "-")); text = _MARK2.sub(r"\1)\2", _MARK1.sub(r"\1\3\2", text)); words, odd = [], ["_"] if text.count("_") % 2 else []      # an unpaired _ : which words are word-signs is then a guess
+    miss = half = logo = doubt = False; det = omit = gloss = None; lang = None; i, n = 0, len(text); signs, form, sep = [], "", ""
 
     def close():
         nonlocal signs, form, sep
@@ -74,29 +80,38 @@ def parse_line(text, state=None):
         c = text[i]
         if c.isspace(): close(); i += 1
         elif c == "_": logo = not logo; i += 1
+        elif c == "[" and signs and text[i - 1].isalnum() and _SIGN.match(text, i + 1): i = _shut(text, i + 1); i += text[i:i + 1] == "]"      # kux[(DU)]
         elif c == "[": miss = True; i += 1
         elif c == "]": miss = False; i += 1
         elif c in "⌈⸢˹": half = True; i += 1
         elif c in "⌉⸣˺": half = False; i += 1
         elif text.startswith("<<", i): omit = "<<"; i += 2
         elif text.startswith(">>", i): omit = None; i += 2
+        elif c == "<" and text[i + 1:i + 2] == "(" and signs: close(); omit = "<"; i += 1      # MIN<(gloss)>
         elif c == "<": omit = "<"; i += 1
         elif c == ">": omit = None; i += 1
+        elif text.startswith("{{", i): close(); gloss = (lang,); i += 2                       # {{a gloss}}: words of its own
+        elif gloss and text.startswith("}}", i): close(); lang, = gloss; gloss = None; i += 2
         elif c == "{":
-            m = re.match(r"\{+(\+?)", text[i:]); form += sep + "{"; sep = ""; det = "phonetic complement" if m[1] else "determinative"; i += len(m[0])
-        elif c == "}": form += "}"; det = None; i += len(re.match(r"\}+", text[i:])[0]); sep = ""
+            m = re.match(r"\{(\+?)", text[i:]); form += sep + "{"; sep = ""; det = "phonetic complement" if m[1] else "determinative"; i += len(m[0])
+        elif c == "}": form += "}"; det = None; i += 1; sep = ""
         elif c == "#":
             if signs and signs[-1][2] == "none": signs[-1][2] = "damaged"
             i += 1
+            if signs and _SIGN.match(text, i): i = _shut(text, i)
         elif c in "?!*":
             if signs: signs[-1][3] += c
             i += 1
             if c == "!" and text[i:i + 1] == "(": i = _shut(text, i)                       # sza!(TA): read ša, written TA
+            elif text[i:i + 1] == "(" and signs and _SIGN.match(text, i): i = _shut(text, i)
         elif c in "-.+:" and not text.startswith("...", i): sep = c; i += 1
-        elif text.startswith("...", i): i += 3; add("x", "unknown"); signs[-1][3] = "..."
-        elif c == "%" and (m := re.match(r"%(\w+)", text[i:])): close(); lang = m[1]; i += len(m[0])
-        elif m := _NUM.match(text, i): add(number(m[0]), "number"); i = m.end()
-        elif c == "|" and (e := text.find("|", i + 1)) > 0: add(letters(re.sub(r"[#?!*\[\]]", "", text[i:e + 1])), "logogram"); signs[-1][2] = "damaged" if "#" in text[i:e] and signs[-1][2] == "none" else signs[-1][2]; i = e + 1; i = _shut(text, i) if text[i:i + 1] == "(" else i
+        elif text.startswith("...", i): i += len(re.match(r"\.+", text[i:])[0]); add("x", "unknown"); signs[-1][3] = "..." + signs[-1][3]
+        elif c == "%" and (m := re.match(r"%(\w+)", text[i:])): close(); lang = _SHIFT.get(m[1], m[1]); i += len(m[0])
+        elif m := _NUM.match(text, i): add("m", "determinative") if det and m[0] == "1(disz)" else add(number(m[0]), "number"); i = m.end()
+        elif c == "|" and (e := text.find("|", i + 1)) > 0:
+            x = text[i:e + 1]; before = miss; miss = miss or "[" in x or "]" in x; add(letters(re.sub(r"[#?!*\[\]]", "", x)), "logogram")
+            if "#" in x and not miss: signs[-1][2] = "damaged"
+            miss = before if x.count("[") == x.count("]") else x.rfind("[") > x.rfind("]"); i = e + 1; i = _shut(text, i) if text[i:i + 1] == "(" else i
         elif c in ",;=&/\\~^\"|": close(); i += 1                                           # dividers between entries
         elif c == "(": doubt = True; i += 1                                               # (x): a sign that may not be there
         elif c == ")": doubt = False; i += len(_CASE.match(text, i)[0])
@@ -105,8 +120,8 @@ def parse_line(text, state=None):
             if not v: odd.append(c); i += 1; continue
             i += len(v); body = re.sub(r"[@~].*", "", v)
             if text[i:i + 1] == "(": i = _shut(text, i)                                    # ku6(HA): the sign is named in brackets
-            if body in ("x", "X", "n", "N") or not body: add("x" if body else v, "unknown")
-            elif det and body == "disz" and not (form[:-1] or logo): add("m", "determinative")
+            if body in ("x", "X", "N") or body == "n" and main != "peo" or not body: add("x" if body else v, "unknown")
+            elif det and body.lower() == "disz": add("m", "determinative")
             elif det and body in ("d", "f", "m"): add(v, "determinative")                      # {d} stays small inside a word-sign, as in Oracc
             elif logo or body[:1].isupper(): add(letters(v, True) if logo else letters(v), "logogram")
             else: add(letters(v), "syllabic")
@@ -136,7 +151,7 @@ def _language(lines):
 
 def parse_text(tid, lines):
     """Rows for words and signs, the text's language, and the lines not understood."""
-    key = [SOURCE, SOURCE, tid]; words, signs, odd = [], [], []; lang = _language(lines); side = col = ""
+    key = [SOURCE, SOURCE, tid]; words, signs, odd = [], [], []; lang = _language(lines); thing = side = col = ""
     for l in lines:
         l = l.strip()
         if not l or l[0] == "&": continue
@@ -145,10 +160,11 @@ def parse_text(tid, lines):
             m = re.match(r"@(\w+)\s*(.*)", l); k = m[1] if m else ""
             if k == "column": col = m[2].strip()
             elif k in _SIDES: side, col = _SIDES[k], ""
-            elif k in ("seal", "surface", "face", "edge", "fragment", "envelope", "object", "tablet", "bulla"): side, col = ("" if k == "tablet" else f"{k} {m[2]}".strip()), ""
+            elif k in ("tablet", "envelope", "bulla", "fragment", "object", "seal"): thing, side, col = ("" if k == "tablet" else f"{k} {m[2]}".strip()), "", ""
+            elif k in ("surface", "face", "edge"): side, col = f"{k} {m[2]}".strip(), ""
         elif l[0] in "$" or l[:2] in (">>", "||", "|="): continue
         elif m := _LINE.match(l):
-            W, bad = parse_line(m[2] or m[4] or ""); lab = " ".join(x for x in (side, col, m[1] or m[3]) if x)
+            W, bad = parse_line(m[2] or m[4] or "", lang); lab = " ".join(x for x in (thing, side, col, m[1] or m[3]) if x)
             if bad: odd.append((tid, l, "".join(bad)))
             for pos, (f, d, S, shift) in enumerate(W):
                 wi = len(words); words.append(key + [wi, None, lab, pos, f, shift or lang, d]); signs.extend(key + [wi, si, *s] for si, s in enumerate(S))

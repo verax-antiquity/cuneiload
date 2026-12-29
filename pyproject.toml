@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "cuneiload"
-version = "2.0.0.dev0"
+version = "2.1.0.dev0"
 description = "Cuneiform texts from any source, in one set of tables"
 readme = "README.md"
 requires-python = ">=3.10"
