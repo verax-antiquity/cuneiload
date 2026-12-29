@@ -1,5 +1,5 @@
 """Caching and download with retries. The cache folder is data/ unless CUNEILOAD_CACHE is set."""
-import os, time, shutil, ssl, socket, urllib.request, urllib.parse
+import http.client, os, time, shutil, ssl, urllib.request, urllib.parse
 
 DEFAULT_CACHE = os.environ.get("CUNEILOAD_CACHE", "data")
 
@@ -17,8 +17,10 @@ def _context_with_intermediate(url):
     from cryptography import x509
     from cryptography.hazmat.primitives.serialization import Encoding
     raw = ssl.create_default_context(); raw.check_hostname = False; raw.verify_mode = ssl.CERT_NONE
-    with socket.create_connection((host, 443), timeout=30) as sock, raw.wrap_socket(sock, server_hostname=host) as t:
-        leaf = x509.load_der_x509_certificate(t.getpeercert(binary_form=True))
+    proxy = None if urllib.request.proxy_bypass(host) else urllib.parse.urlsplit(urllib.request.getproxies().get("https", "")).netloc.split("@")[-1]
+    c = http.client.HTTPSConnection(proxy or host, timeout=30, context=raw)
+    if proxy: c.set_tunnel(host, 443)
+    c.connect(); leaf = x509.load_der_x509_certificate(c.sock.getpeercert(binary_form=True)); c.close()
     aia = leaf.extensions.get_extension_for_class(x509.AuthorityInformationAccess).value
     ctx = ssl.create_default_context()
     try:
