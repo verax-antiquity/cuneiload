@@ -1,0 +1,22 @@
+# Publishing a release on GitHub tests the package, builds it and puts it on PyPI. No token: PyPI trusts this workflow.
+name: release
+on:
+  release:
+    types: [published]
+jobs:
+  pypi:
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install build ".[test]"
+      - run: pytest -q
+      - run: test "v$(python -c 'import cuneiload; print(cuneiload.__version__)')" = "$GITHUB_REF_NAME"
+      - run: python -m build
+      - uses: pypa/gh-action-pypi-publish@release/v1

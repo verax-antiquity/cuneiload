@@ -9,10 +9,12 @@ Sign types come from Oracc's own GDL markup in each word's `gdl` node:
   `n`/`r` -> number; broken `x` and anything else -> unknown.
 """
 import json, os, re, zipfile
+import urllib.error, warnings
 import pandas as pd
 from . import core, schema
 
 BASE_URL = "https://build-oracc.museum.upenn.edu/json/"
+PROJECTS_URL = "https://build-oracc.museum.upenn.edu/projects.json"
 SOURCE = NAME = "oracc"
 ABOUT = "Open Richly Annotated Cuneiform Corpus: expert editions with dictionary words"
 NOTES = "Ambiguous readings: the first choice is kept. Licence as given in the data files; the web pages say CC BY-SA 3.0."
@@ -209,8 +211,12 @@ def drop_shared(t):
 
 def available(url=BASE_URL):
     """Names of the projects Oracc offers for download, e.g. ['adsd', 'saao/saa01', ...], read from the
-    server's file listing. Umbrella projects are listed too; load their sub-projects for texts."""
-    html = core.get_text(url)
+    server's file listing. Umbrella projects are listed too; load their sub-projects for texts.
+    If the listing is down, Oracc's shorter list of public projects is given, with a warning."""
+    try: html = core.get_text(url)
+    except urllib.error.HTTPError as e:
+        warnings.warn(f"Oracc's file listing is not working ({e}); giving its list of public projects, which leaves some out (e.g. riao/ria1) and may name some without a download")
+        return sorted(json.loads(core.get_text(PROJECTS_URL))["public"])
     return sorted({m.replace("-", "/") for m in re.findall(r'href="([^"/]+)\.zip"', html)})
 
 

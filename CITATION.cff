@@ -1,0 +1,13 @@
+cff-version: 1.2.0
+message: "If you use this package, please cite it as below, and cite the Oracc projects or CDLI for the texts."
+title: "cuneiload: cuneiform texts from Oracc and CDLI in one set of tables"
+type: software
+version: 2.2.3
+doi: 10.5281/zenodo.25745147
+authors:
+  - family-names: Tyrie
+    given-names: "C. J."
+    affiliation: Verax Antiquity
+    orcid: "https://orcid.org/0009-0003-9218-1573"
+repository-code: "https://github.com/verax-antiquity/cuneiload"
+license: Apache-2.0

@@ -17,6 +17,7 @@ def _context_with_intermediate(url):
     from cryptography import x509
     from cryptography.hazmat.primitives.serialization import Encoding
     raw = ssl.create_default_context(); raw.check_hostname = False; raw.verify_mode = ssl.CERT_NONE
+    # the connection goes through the proxy, if there is one, as the download does
     proxy = None if urllib.request.proxy_bypass(host) else urllib.parse.urlsplit(urllib.request.getproxies().get("https", "")).netloc.split("@")[-1]
     c = http.client.HTTPSConnection(proxy or host, timeout=30, context=raw)
     if proxy: c.set_tunnel(host, 443)

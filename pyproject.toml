@@ -1,16 +1,22 @@
 [build-system]
-requires = ["setuptools>=61"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "cuneiload"
-version = "2.2.3.dev0"
+version = "2.2.3"
 description = "Cuneiform texts from any source, in one set of tables"
 readme = "README.md"
 requires-python = ">=3.11"
-license = {text = "Apache-2.0"}
-classifiers = ["License :: OSI Approved :: Apache Software License", "Programming Language :: Python :: 3"]
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+authors = [{name = "C. J. Tyrie, Verax Antiquity"}]
+keywords = ["cuneiform", "Akkadian", "Sumerian", "Assyriology", "Oracc", "CDLI", "corpus"]
+classifiers = ["Programming Language :: Python :: 3", "Intended Audience :: Science/Research", "Topic :: Text Processing :: Linguistic"]
 dependencies = ["pandas>=3", "pyarrow>=16", "cryptography>=3.4"]   # cryptography: Oracc certificate fallback
+
+[project.urls]
+Homepage = "https://github.com/verax-antiquity/cuneiload"
 
 [project.optional-dependencies]
 certs = ["certifi"]

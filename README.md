@@ -14,8 +14,9 @@ Loads cuneiform texts into one set of tables (pandas DataFrames, also written as
 
 ## Install
 ```bash
-pip install .
+pip install cuneiload
 ```
+Python 3.11 or newer, with pandas 3.
 
 ## Use
 ```python
@@ -97,6 +98,14 @@ Use **sub-project** names (`rinap/rinap4`, `saao/saa01`): umbrella projects can 
 ## Not included
 - **Translations.** They are not in Oracc's JSON downloads, and their licence is unclear (the data files say CC0, while the web pages say CC BY-SA 3.0).
 - **Other sources** (eBL, Hittite): to be added one version at a time.
+
+## How far it has been checked
+- On the 67 Oracc projects we use (19,589 texts), the tables were compared cell by cell with those of an earlier loader, and match.
+- The CDLI reader was compared with Oracc on 200 tablets that are in both: 86% of signs match. Part of the rest is real difference between the editions.
+- Claude (Anthropic) wrote the code and this page under the author's direction, and separate Claude sessions tried to break it. No Assyriologist has reviewed it.
+
+## Cite
+C. J. Tyrie, Verax Antiquity. *cuneiload*. https://doi.org/10.5281/zenodo.25745147 (all versions). Please also cite the Oracc projects or CDLI.
 
 ## Code licence
 Apache License 2.0 (see `LICENSE`). The test texts in `tests/fixtures/` are three Oracc editions under CC BY-SA 3.0 and three CDLI tablets with their catalogue rows (see `tests/fixtures/README.md`).
