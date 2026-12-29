@@ -50,7 +50,7 @@ def number(v):
 
 def letters(v, upper=False):
     """CDLI's ASCII letters in Oracc's notation: szu2 -> šu₂."""
-    for a, b in (("sz", "š"), ("SZ", "Š"), ("s,", "ṣ"), ("S,", "Ṣ"), ("t,", "ṭ"), ("T,", "Ṭ"), ("s'", "ś"), ("S'", "Ś"), ("'", "ʾ")): v = v.replace(a, b)
+    for a, b in (("sz", "š"), ("SZ", "Š"), ("s,", "ṣ"), ("S,", "Ṣ"), ("t,", "ṭ"), ("h,", "ḫ"), ("H,", "Ḫ"), ("T,", "Ṭ"), ("s'", "ś"), ("S'", "Ś"), ("'", "ʾ")): v = v.replace(a, b)
     v = re.sub(r"(?<=[^\W\d_])(\d+)", lambda m: m[1].translate(_SUB), v); v = re.sub(r"(?<=[^\W\d_])x$", "ₓ", v) if len(v) > 1 and not v.startswith("|") else v
     return v.upper() if upper else v
 
@@ -107,6 +107,7 @@ def parse_line(text, state=None):
             if text[i:i + 1] == "(": i = _shut(text, i)                                    # ku6(HA): the sign is named in brackets
             if body in ("x", "X", "n", "N") or not body: add("x" if body else v, "unknown")
             elif det and body == "disz" and not (form[:-1] or logo): add("m", "determinative")
+            elif det and body in ("d", "f", "m"): add(v, "determinative")                      # {d} stays small inside a word-sign, as in Oracc
             elif logo or body[:1].isupper(): add(letters(v, True) if logo else letters(v), "logogram")
             else: add(letters(v), "syllabic")
     close(); return words, odd

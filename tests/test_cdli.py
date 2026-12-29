@@ -11,6 +11,7 @@ def signs(line): return [x[:4] for _, _, S, _ in cdli.parse_line(line)[0] for x 
 def test_notation_and_damage():
     assert words("[a-na {disz}]_lugal# en#_-ia _dingir#-[mesz_]-ia#") == [("a-na", "missing"), ("{m}LUGAL", "missing"), ("EN-ia", "damaged"), ("DINGIR.MEŠ-ia", "missing")]
     assert signs("szal-ma-[at _iri{ki?}]") == [("šal", "syllabic", "none", ""), ("ma", "syllabic", "none", ""), ("at", "syllabic", "missing", ""), ("IRI", "logogram", "missing", ""), ("KI", "determinative", "missing", "?")]
+    assert words("_{d}utu dumu {lu2}kur2_") == [("{d}UTU", "none"), ("DUMU", "none"), ("{LU₂}KUR₂", "none")]
     assert signs("s,i-t,e4 i-qi2!-isz!(TA)") == [("ṣi", "syllabic", "none", ""), ("ṭe₄", "syllabic", "none", ""), ("i", "syllabic", "none", ""), ("qi₂", "syllabic", "none", "!"), ("iš", "syllabic", "none", "!")]
 
 
