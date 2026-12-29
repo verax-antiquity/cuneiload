@@ -1,26 +1,32 @@
 """Plain-text views of loaded tables, and export to CoNLL-U."""
 import pandas as pd
 
+from .schema import KEY
+
 FIELDS = {"form": "form", "lemma": "lemma", "norm": "norm"}
 
 
-def lines(tables, text_id, field="form", missing="_", project=None):
+def first_lemmas(tables, words):
+    """Written words with their first dictionary word beside them (columns lemma, guideword, pos, norm)."""
+    l = tables["lemmas"]; l = l[(l.lemma_index == 0) & l.text_id.isin(set(words.text_id))]
+    return words.merge(l[KEY + ["word_index", "lemma", "guideword", "pos", "norm"]], on=KEY + ["word_index"], how="left")
+
+
+def lines(tables, text_id, field="form", missing="_", project=None, source=None):
     """One text as [(line_label, 'word word ...')], in the editors' order.
     field: 'form' (transliteration), 'lemma' (dictionary forms) or 'norm' (normalised Akkadian).
-    If the text was loaded from several projects (keep_shared=True), give project; else the first is used."""
+    If the text was loaded from several projects or sources, name one; else the first is used."""
     w = tables["words"]; w = w[w.text_id == text_id]
-    if len(w): w = w[w.project == (project or w.project.iloc[0])]
-    w = w.sort_values("word_index")
-    w = w[~(w.word_ref.notna() & w.duplicated("word_ref"))]   # one row per written word
-    out = []
-    for lab, g in w.groupby("line_ref", sort=False, dropna=False):
-        out.append((lab, " ".join(x if isinstance(x, str) and x else missing for x in g[FIELDS[field]])))
+    for col, want in (("source", source), ("project", project)):
+        if len(w): w = w[w[col] == (want or w[col].iloc[0])]
+    w = first_lemmas(tables, w).sort_values("word_index"); out = []
+    for lab, g in w.groupby("line_ref", sort=False, dropna=False): out.append((lab, " ".join(x if isinstance(x, str) and x else missing for x in g[FIELDS[field]])))
     return out
 
 
-def plain_text(tables, text_id, field="form", missing="_", project=None):
+def plain_text(tables, text_id, field="form", missing="_", project=None, source=None):
     """One text as a string, one line per tablet line."""
-    return "\n".join(s for _, s in lines(tables, text_id, field, missing, project))
+    return "\n".join(s for _, s in lines(tables, text_id, field, missing, project, source))
 
 
 def to_conllu(tables, path, text_ids=None):
@@ -29,13 +35,12 @@ def to_conllu(tables, path, text_ids=None):
     speech; UPOS, syntax and features are left empty ('_'). MISC holds guideword, normalisation and damage."""
     w = tables["words"]
     if text_ids is not None: w = w[w.text_id.isin(set(text_ids))]
-    w = w.sort_values(["project", "text_id", "word_index"])
-    w = w[~(w.word_ref.notna() & w.duplicated(["project", "text_id", "word_ref"]))]
-    multi = w.groupby("text_id").project.nunique().gt(1).any()   # copies from several projects
+    w = first_lemmas(tables, w).sort_values(KEY + ["word_index"])
+    multi = w[KEY].drop_duplicates().duplicated("text_id").any()   # copies from several projects or sources
     clean = lambda x: "_" if not isinstance(x, str) or not x else x.replace(" ", "_")
     with open(path, "w", encoding="utf-8") as f:
-        for (proj, tid, lab), g in w.groupby(["project", "text_id", "line_ref"], sort=False, dropna=False):
-            pre = proj.replace("/", "-") + ":" if multi else ""
+        for (src, proj, tid, lab), g in w.groupby(KEY + ["line_ref"], sort=False, dropna=False):
+            pre = f"{src}:" + proj.replace("/", "-") + ":" if multi else ""
             f.write(f"# sent_id = {pre}{tid}.{clean(lab)}\n")
             for i, r in enumerate(g.itertuples(), 1):
                 misc = "|".join(f"{k}={clean(v)}" for k, v in (("Gw", r.guideword), ("Norm", r.norm), ("Damage", r.damage))

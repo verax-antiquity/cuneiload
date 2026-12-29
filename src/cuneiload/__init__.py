@@ -1,12 +1,12 @@
-"""cuneiload: load Oracc cuneiform corpora into three tables (texts, words, signs).
+"""cuneiload: cuneiform texts from any source, in one set of tables.
 
-    from cuneiload import oracc, text
-    oracc.list_projects()                          # what can be downloaded
-    t = oracc.load(["rinap/rinap4", "saao/saa01"])  # dict of pandas DataFrames
-    t["texts"], t["words"], t["signs"]
-    text.plain_text(t, "P224395", field="lemma")    # one text as plain lines
-    oracc.glossary("saao/saa01")                    # headwords and their spellings
-    oracc.versions(t)                               # Oracc build date per project, to cite
+    import cuneiload as cl
+    cl.available("oracc")                                    # what can be loaded
+    t = cl.load("oracc:rinap/rinap4", "oracc:saao/saa01")    # {'texts', 'words', 'lemmas', 'signs', 'sources'}
+    cl.text.plain_text(t, "P224395", field="lemma")          # one text as plain lines
+    cl.versions(t)                                           # what was loaded, to cite
 """
-__version__ = "1.0.0"
-from .schema import TEXTS, WORDS, SIGNS, SIGN_TYPES, validate
+__version__ = "2.0.0.dev0"
+from . import legacy, oracc, schema, text
+from .api import SOURCES, available, cached, load, register, versions
+from .schema import validate

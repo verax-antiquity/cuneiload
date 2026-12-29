@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "cuneiload"
-version = "1.0.0"
-description = "Load Oracc cuneiform corpora into tidy texts / words / signs tables"
+version = "2.0.0.dev0"
+description = "Cuneiform texts from any source, in one set of tables"
 readme = "README.md"
 requires-python = ">=3.10"
 license = {text = "Apache-2.0"}

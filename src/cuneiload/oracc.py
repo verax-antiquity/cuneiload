@@ -1,4 +1,4 @@
-"""Oracc adapter: project JSON zips -> texts / words / signs.
+"""Oracc (oracc.org): project JSON zips -> the shared tables. Items are project names, e.g. "saao/saa01".
 
 Zips are read in place (not unzipped). Sub-project zips are needed for per-text
 JSON (umbrella zips such as rinap.zip can have an empty corpusjson/).
@@ -8,12 +8,14 @@ Sign types come from Oracc's own GDL markup in each word's `gdl` node:
   det=semantic -> determinative; det=phonetic -> phonetic complement;
   `n`/`r` -> number; broken `x` and anything else -> unknown.
 """
-import json, os, re, zipfile, argparse
+import json, os, re, zipfile
 import pandas as pd
 from . import core, schema
 
 BASE_URL = "https://build-oracc.museum.upenn.edu/json/"
-SOURCE = "oracc"
+SOURCE = NAME = "oracc"
+ABOUT = "Open Richly Annotated Cuneiform Corpus: expert editions with dictionary words"
+NOTES = "Ambiguous readings: the first choice is kept. Licence as given in the data files; the web pages say CC BY-SA 3.0."
 # catalogue field -> texts column
 CAT_MAP = {"designation": "designation", "language": "language", "period": "period",
            "genre": "genre", "subgenre": "subgenre", "provenience": "provenience",
@@ -29,7 +31,7 @@ def zip_path(project, cache=core.DEFAULT_CACHE):
     return os.path.join(cache, "oracc", zip_name(project))
 
 
-def download(project, cache=core.DEFAULT_CACHE, **kw):
+def fetch(project, cache=core.DEFAULT_CACHE, **kw):
     return core.fetch(BASE_URL + zip_name(project), zip_path(project, cache), **kw)
 
 
@@ -100,27 +102,19 @@ def _word_damage(signs):
 
 # ---------- per-text JSON ----------
 def parse_text(doc, project):
-    """Return (words rows, signs rows) for one corpusjson document."""
-    tid = doc.get("textid")
-    words, signs = [], []
-    state = {"line": None, "pos": 0}
+    """Rows for words, lemmas and signs from one corpusjson document."""
+    tid = doc.get("textid"); words, lemmas, signs = [], [], []; state = {"line": None, "pos": 0}
 
     def word(l):
-        f = l.get("f", {})
-        ref = l.get("ref")
-        # One written word with two lemmas (e.g. {LU2}EN.NAM = bel pihati) comes as
-        # consecutive l nodes sharing a ref: keep a words row per lemma, but give the
-        # signs only to the first, so the spelling is counted once.
-        repeat = bool(ref) and bool(words) and words[-1][4] == ref
-        sg = [] if repeat else _parse_gdl_full(f.get("gdl", []))
-        if repeat: state["pos"] -= 1
-        wi = len(words)
-        words.append([SOURCE, project, tid, wi, ref, state["line"], state["pos"],
-                      f.get("form"), f.get("cf"), f.get("gw"), f.get("pos"), f.get("sense"),
-                      f.get("norm"), f.get("lang"), words[-1][14] if repeat else _word_damage(sg)])
-        for si, (v, t, d, fl, u) in enumerate(sg):
-            signs.append([SOURCE, project, tid, wi, si, v, t, d, fl, u])
-        state["pos"] += 1
+        f, ref = l.get("f", {}), l.get("ref"); key = [SOURCE, project, tid]
+        if ref and words and words[-1][4] == ref:                # a second dictionary word in the same written word
+            wi = words[-1][3]; k = 1 + max((x[4] for x in reversed(lemmas) if x[3] == wi), default=0); given = True
+        else:
+            wi, k = len(words), 0; sg = _parse_gdl_full(f.get("gdl", []))
+            words.append(key + [wi, ref, state["line"], state["pos"], f.get("form"), f.get("lang"), _word_damage(sg)]); state["pos"] += 1
+            signs.extend(key + [wi, si, v, ty, d, fl, u] for si, (v, ty, d, fl, u) in enumerate(sg))
+            given = any(f.get(x) is not None for x in ("cf", "gw", "pos", "sense", "norm"))
+        if given: lemmas.append(key + [wi, k, f.get("cf"), f.get("gw"), f.get("pos"), f.get("sense"), f.get("norm"), f.get("lang")])
 
     def walk(n):
         if isinstance(n, list):
@@ -128,53 +122,41 @@ def parse_text(doc, project):
             return
         if not isinstance(n, dict): return
         node = n.get("node")
-        if node == "d" and n.get("type") == "line-start":
-            state["line"], state["pos"] = n.get("label"), 0
-        elif node == "l":
-            word(n); return
+        if node == "d" and n.get("type") == "line-start": state["line"], state["pos"] = n.get("label"), 0
+        elif node == "l": word(n); return
         elif node == "ll":                      # ambiguous lemmatisation: keep the first
             ls = [x for x in n.get("choices", n.get("cdl", [])) if isinstance(x, dict) and x.get("node") == "l"]
             if ls: word(ls[0])
             return
         walk(n.get("cdl", []))
 
-    walk(doc.get("cdl", []))
-    return words, signs
+    walk(doc.get("cdl", [])); return words, lemmas, signs
 
 
 # ---------- project ----------
+def read(project, cache=core.DEFAULT_CACHE): return read_project(zip_path(project, cache), project)
+
+
 def read_project(zpath, project):
-    """Read one project zip. Returns dict of DataFrames."""
+    """Read one project zip into the shared tables."""
     with zipfile.ZipFile(zpath) as z:
-        names = z.namelist()
-        def js(name):
-            return json.loads(z.read(name)) if name in names else None
-        meta = js(f"{project}/metadata.json") or {}
-        cat = (js(f"{project}/catalogue.json") or {}).get("members", {})
-        words, signs, edited = [], [], set()
-        pat = re.compile(re.escape(project) + r"/corpusjson/([^/]+)\.json$")
+        names = z.namelist(); js = lambda n: json.loads(z.read(n)) if n in names else None
+        meta = js(f"{project}/metadata.json") or {}; cat = (js(f"{project}/catalogue.json") or {}).get("members", {})
+        words, lemmas, signs, edited = [], [], [], set(); pat = re.compile(re.escape(project) + r"/corpusjson/([^/]+)\.json$")
         for name in sorted(names):
             m = pat.match(name)
             if not m: continue
-            try:
-                doc = json.loads(z.read(name))
-            except ValueError:
-                continue                         # Oracc ships some empty files
-            w, s = parse_text(doc, project)
-            edited.add(m.group(1)); words += w; signs += s
-    snap = meta.get("UTC-timestamp")
+            try: doc = json.loads(z.read(name))
+            except ValueError: continue          # Oracc ships some empty files
+            w, l, s = parse_text(doc, project); edited.add(m.group(1)); words += w; lemmas += l; signs += s
     texts = []
-    for tid, m in cat.items():
-        row = {"source": SOURCE, "project": project, "text_id": tid, "snapshot": snap,
-               "has_edition": tid in edited, "superseded_by": None, "raw": json.dumps(m, ensure_ascii=False)}
-        for k, col in CAT_MAP.items(): row[col] = m.get(k)
-        texts.append(row)
-    for tid in edited - set(cat):              # edited but not catalogued: keep, flag via empty metadata
-        texts.append({"source": SOURCE, "project": project, "text_id": tid, "snapshot": snap,
-                      "has_edition": True, "superseded_by": None, "raw": None})
-    return {"texts": pd.DataFrame(texts).reindex(columns=schema.TEXTS),
-            "words": pd.DataFrame(words, columns=schema.WORDS),
-            "signs": pd.DataFrame(signs, columns=schema.SIGNS)}
+    for tid, m in list(cat.items()) + [(x, None) for x in edited - set(cat)]:      # edited but not in the catalogue: kept, with nothing said about it
+        row = {"source": SOURCE, "project": project, "text_id": tid, "cdli_id": tid if re.fullmatch(r"P\d{6}", tid) else None, "has_edition": tid in edited, "superseded_by": None,
+               "url": f"http://oracc.org/{project}/{tid}", "raw": None if m is None else json.dumps(m, ensure_ascii=False)}
+        texts.append(row | {col: (m or {}).get(k) for k, col in CAT_MAP.items()})
+    about = {"source": SOURCE, "project": project, "snapshot": meta.get("UTC-timestamp"), "licence": meta.get("license"), "licence_url": meta.get("license-url"), "url": meta.get("source"), "notes": NOTES} | {"records_" + x: True for x in schema.CAN_RECORD}
+    return {"texts": pd.DataFrame(texts, columns=None if texts else schema.TEXTS).reindex(columns=schema.TEXTS), "words": pd.DataFrame(words, columns=schema.WORDS), "lemmas": pd.DataFrame(lemmas, columns=schema.LEMMAS),
+            "signs": pd.DataFrame(signs, columns=schema.SIGNS), "sources": pd.DataFrame([about])[schema.SOURCES]}
 
 
 _TWICE = re.compile(r"edited twice in the SAA series: SAA (\d+) (\d+) \((\w+)\) and SAA (\d+) (\d+) \((\w+)\)")
@@ -194,7 +176,7 @@ def drop_superseded(t):
         old, new = sorted([a, b])
         if new[2] in loaded: sup[old[2]] = new[2]
     texts["superseded_by"] = texts.text_id.map(sup)
-    for k in ("words", "signs"):
+    for k in ("words", "lemmas", "signs"):
         t[k] = t[k][~t[k].text_id.isin(sup)].reset_index(drop=True)
     return t
 
@@ -214,23 +196,17 @@ def drop_shared(t):
         print(f"shared texts: kept 1 copy of {dup.text_id.nunique()} texts edited in more than one project; dropped",
               dup.project.value_counts().to_dict())
         t["texts"] = t["texts"].merge(first, on=["source", "text_id", "project"]).reset_index(drop=True)
-        for k in ("words", "signs"):
+        for k in ("words", "lemmas", "signs"):
             m = t[k].merge(first, on=["source", "text_id"], suffixes=("", "_keep"))
             t[k] = m[m.project == m.project_keep].drop(columns="project_keep").reset_index(drop=True)
     return t
 
 
-def list_projects(url=BASE_URL):
+def available(url=BASE_URL):
     """Names of the projects Oracc offers for download, e.g. ['adsd', 'saao/saa01', ...], read from the
     server's file listing. Umbrella projects are listed too; load their sub-projects for texts."""
     html = core.get_text(url)
     return sorted({m.replace("-", "/") for m in re.findall(r'href="([^"/]+)\.zip"', html)})
-
-
-def versions(tables):
-    """Oracc's build timestamp for each loaded project, to cite with results: {project: timestamp}."""
-    t = tables["texts"]
-    return t.dropna(subset=["snapshot"]).groupby("project").snapshot.first().to_dict()
 
 
 def glossary(project, cache=core.DEFAULT_CACHE, download_missing=True):
@@ -239,7 +215,7 @@ def glossary(project, cache=core.DEFAULT_CACHE, download_missing=True):
     zp = zip_path(project, cache)
     if not os.path.exists(zp):
         if not download_missing: raise FileNotFoundError(zp)
-        download(project, cache)
+        fetch(project, cache)
     rows = []
     with zipfile.ZipFile(zp) as z:
         for name in z.namelist():
@@ -253,45 +229,14 @@ def glossary(project, cache=core.DEFAULT_CACHE, download_missing=True):
     return pd.DataFrame(rows, columns=["project", "lang", "cf", "gw", "pos", "headword_count", "form", "form_count"])
 
 
-def cached_projects(cache=core.DEFAULT_CACHE):
+def cached(cache=core.DEFAULT_CACHE):
     """Projects whose zips are already in the cache, e.g. ['rinap/rinap1', 'saao/saa01', 'riao']."""
     d = os.path.join(cache, "oracc")
     if not os.path.isdir(d): return []
     return sorted(f[:-4].replace("-", "/", 1) for f in os.listdir(d) if f.endswith(".zip"))
 
 
-def load_cached(cache=core.DEFAULT_CACHE, prefer=("rinap/", "saao/"), **kw):
-    """Load every cached project. Projects starting with a `prefer` prefix come first, so when a tablet is
-    edited in two projects (e.g. RINAP and RIAo) their copy is kept."""
-    ps = cached_projects(cache)
-    first = [p for p in ps if p.startswith(tuple(prefer))]
-    return load(first + [p for p in ps if p not in first], cache=cache, download_missing=False, **kw)
-
-
-def load(projects, cache=core.DEFAULT_CACHE, download_missing=True, validate=True, keep_superseded=False,
-         keep_shared=False):
-    """Load several Oracc projects (e.g. 'rinap/rinap4', 'saao/saa01') into one set of tables.
-    A tablet edited in more than one project is kept once (the first project listed that has words for it wins) unless keep_shared=True."""
-    parts = []
-    for p in projects:
-        zp = zip_path(p, cache)
-        if not os.path.exists(zp):
-            if not download_missing: raise FileNotFoundError(zp)
-            download(p, cache)
-        parts.append(read_project(zp, p))
-    t = {k: pd.concat([x[k] for x in parts], ignore_index=True) if parts else schema.empty(k)
-         for k in ("texts", "words", "signs")}
+def tidy(t, keep_superseded=False, keep_shared=False):
+    """Oracc's own duplicates: letters edited in two SAA volumes, and tablets edited in two projects."""
     if not keep_superseded: t = drop_superseded(t)
-    if not keep_shared: t = drop_shared(t)
-    t["words"]["word_index"] = t["words"]["word_index"].astype("int64")
-    for k in ("word_index", "sign_index"): t["signs"][k] = t["signs"][k].astype("int64")
-    return schema.validate(t) if validate else t
-
-
-def main(argv=None):
-    from .cli import main as cli_main
-    return cli_main(["load"] + list(argv if argv is not None else __import__("sys").argv[1:]))
-
-
-if __name__ == "__main__":
-    main()
+    return t if keep_shared else drop_shared(t)
