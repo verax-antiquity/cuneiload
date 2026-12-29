@@ -1,5 +1,6 @@
 """The tables every source is read into. Column order is fixed.
 
+word_index counts a text's words from 0, and position the words of each line from 0, neither skipping a number.
 A line of a text is the words with the same word_index - position: labels (line_ref) can repeat.
 
 texts    one row per text in a project       key: source, project, text_id
@@ -57,7 +58,8 @@ def validate(tables, whole=False):
     for n, df, key in (("texts", t, KEY), ("words", w, word), ("lemmas", l, word + ["lemma_index"]), ("signs", s, word + ["sign_index"]), ("sources", so, ["source", "project"])):
         if df[key].isna().any(axis=None): errs.append(f"{n}: empty key")
         if df.duplicated(key).any(): errs.append(f"{n}: duplicate keys")
-    if len(w) and ((w.position < 0) | (w.position > w.word_index)).any(): errs.append("words: position must count from 0 in each line, and word_index from 0 in each text")
+    if w.position.isna().any(): errs.append("words: empty position")
+    elif len(w) and ((w.position < 0) | (w.position > w.word_index)).any(): errs.append("words: position must count from 0 in each line, and word_index from 0 in each text")
     elif whole and len(w):
         x = w.sort_values(word); new = x.duplicated(KEY).map({True: False, False: True}); step = x.word_index.diff().where(~new, 1) == 1; start = ~new | (x.word_index == 0); along = (x.position == 0) | (x.position.diff() == 1) & ~new
         if not (step & start & along).all(): errs.append("words: word_index or position skips a number")

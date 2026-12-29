@@ -45,9 +45,17 @@ class Piece:
             want = pc.scalar(False)
             for p, x in ids.items(): want = want | ((pc.field("project") == p) & pc.field("text_id").isin(pa.array(sorted(x), pa.string())))
         if self.t is not None: t = self.t[name]; return (t if want is None else t.filter(want)).select(cols)
-        return pq.read_table(self.folder / f"{name}.parquet", columns=cols, filters=want, read_dictionary=[c for c in cols if ARROW[name].field(c).type == pa.string() and c not in PLAIN])
+        return self._read(name, columns=cols, filters=want, read_dictionary=[c for c in cols if ARROW[name].field(c).type == pa.string() and c not in PLAIN])
 
-    def tags(self): return self._tags if self.folder is None else pq.read_table(self.folder / "tags.parquet").to_pandas()
+    def tags(self): return self._tags if self.folder is None else self._read("tags").to_pandas()
+
+    def _read(self, name, **kw):
+        try: return pq.read_table(self.folder / f"{name}.parquet", **kw)
+        except (pa.ArrowInvalid, OSError) as e:
+            copy = self.folder.parent
+            try: (copy / "complete.json").unlink(missing_ok=True)              # so that the next load makes it again
+            except OSError: raise OSError(f"the saved copy {copy} cannot be read ({e}); delete it and load again") from e
+            raise OSError(f"the saved copy {copy} could not be read ({e}); load again and it will be made afresh") from e
 
 
 def _code(module):

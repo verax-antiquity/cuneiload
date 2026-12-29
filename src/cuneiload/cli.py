@@ -5,7 +5,7 @@ from . import api, core, oracc, schema, text
 
 def main(argv=None):
     try: return _run(argv)
-    except (ValueError, KeyError, FileNotFoundError) as e: print(f"cuneiload: {e.args[0] if not isinstance(e, FileNotFoundError) or e.errno is None else e}", file=sys.stderr); return 2
+    except (ValueError, OSError) as e: print(f"cuneiload: {str(e) or type(e).__name__}", file=sys.stderr); return 2
 
 
 def _run(argv):

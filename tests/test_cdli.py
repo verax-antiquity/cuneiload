@@ -29,7 +29,7 @@ def test_loading(cache):
     t = cl.load("cdli:P270838", "cdli:P000001", cache=cache, download=False); assert sorted(t["texts"].text_id) == ["P000001", "P270838"]
     raw = json.loads(t["texts"].set_index("text_id").raw["P270838"]); assert "[a-na {disz}]_lugal# en#_-ia" in raw["atf"] and raw["catalogue"]["designation"] == "EA 268"
     assert set(cl.load("cdli:akk", cache=cache, download=False)["texts"].text_id) == {"P270838"}
-    with pytest.raises(KeyError): cl.load("cdli:P999999", cache=cache, download=False)
+    with pytest.raises(ValueError): cl.load("cdli:P999999", cache=cache, download=False)
 
 
 @pytest.mark.parametrize("line, forms", [                    # faults found by a separate check of 50 tablets, 2026-12-29

@@ -76,7 +76,7 @@ def _plan(names, cache, download, options, where, raw):
             P = store.pieces(cache, s, "all", m.files(None, cache), lambda: m.parts(cache), m); T = [p.tags() for p in P]; ids = m.select(pd.concat(T, ignore_index=True), mine)
             P = [(p, None if ids is None else {s: set(t.text_id) & ids}) for p, t in zip(P, T)]; P = [(p, x) for p, x in P if x is None or x[s]]
         elif hasattr(m, "files"): P = [(p, None) for i in mine for p in store.pieces(cache, s, i, m.files(i, cache), lambda i=i: [(m.read(i, cache), None)], m)]
-        else: P = [(store.Piece(schema.validate(m.read(i, cache))), None) for i in mine]
+        else: P = [(store.Piece(schema.validate(m.read(i, cache), whole=True)), None) for i in mine]
         tidy = getattr(m, "tidy", None); opts = (options or {}).get(s, {}); cols = schema.TEXTS if tidy else schema.KEY + [c for c in where or {} if c not in schema.KEY]; X = [store.to_pandas([p.get("texts", x, cols)], cols, False).assign(_piece=n) for n, (p, x) in enumerate(P)]
         t = pd.concat(X, ignore_index=True) if X else schema.empty("texts").assign(_piece=0); keep = None
         if opts and not tidy: raise ValueError(f"{s} takes no options")

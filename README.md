@@ -52,7 +52,7 @@ for t in cl.batches("cdli:all", texts=2000):    # whole texts, a batch at a time
 
 **`compact=True`** makes repetitive columns pandas *categories*. Use it for big loads, with care: two such columns cannot be compared with each other, a value not in the list cannot be filled in or assigned, and `value_counts()` after filtering also lists what is no longer there. `df.col.astype(str)` gives strings back.
 
-A copy is made again when its raw files or the code change. Older copies are cleared once unused for a day. If the cache cannot be written to, everything is read into memory each time, with a warning.
+A copy is made again when its raw files or the code change. Whenever one is made, older copies of the same item that have not been opened for a day are cleared, so do not keep a `batches()` loop open for longer than that while other programs use the same cache. If the cache cannot be written to, everything is read into memory each time, with a warning.
 
 To leave out words, filter `t["words"]`: the lines stay right, because a line is the words with the same `word_index - position` (labels can repeat).
 

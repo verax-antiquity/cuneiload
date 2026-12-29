@@ -215,3 +215,55 @@ def test_uncatalogued_texts_come_in_order(tmp_path):
     with zipfile.ZipFile(z) as a: files = {n: a.read(n) for n in a.namelist() if "catalogue" not in n}
     with zipfile.ZipFile(z, "w") as b: b.writestr("x/catalogue.json", '{"members": {}}'); [b.writestr(n, v) for n, v in files.items()]
     assert list(go(c, "oracc:x")["texts"].text_id) == sorted(T)
+
+
+# the third review, of 2.2.2
+def test_long_lines_stay_whole(small, tmp_path):
+    p = os.path.join(small, "cdli", cdli.ATF); open(p, "w").write("&P000001 = x\n1. a ba bu bi\n2. e u i\n"); t = go(small, "cdli:P000001"); assert cl.text.plain_text(t, "P000001") == "a ba bu bi\ne u i"
+    assert open(cl.text.to_conllu(t, tmp_path / "x")).read().count("# sent_id") == 2
+
+
+@pytest.mark.parametrize("change", [lambda w: w.assign(position=None), lambda w: w.assign(position=float("nan")), lambda w: w.assign(position=pd.array([None] * len(w), dtype="Int64")), lambda w: w.assign(position=w.position + 1), lambda w: w.assign(position=w.position - 1), lambda w: w.assign(position=w.word_index + 1)])
+def test_a_source_must_number_its_words(with_toy, change):
+    m = cl.SOURCES["toy"]; one = m.read
+    def bad(item, cache): t = one(item, cache); t["words"] = change(t["words"]); return t
+    m.read = bad
+    with pytest.raises(ValueError, match="position"): cl.load("toy:a")
+
+
+def test_unreadable_copy_says_so_and_is_made_again(small, capsys):
+    whole = len(go(small, "cdli:all")["words"]); q = os.path.join(small, "store", "cdli", copies(small)[0], "0000", "words.parquet"); n = os.path.getsize(q); open(q, "wb").write(bytes(n))
+    with pytest.raises(OSError, match="load again"): go(small, "cdli:all")
+    assert len(go(small, "cdli:all")["words"]) == whole
+
+
+def test_copies_in_use_are_kept(small, monkeypatch):
+    go(small, "cdli:all"); d = os.path.join(small, "store", "cdli"); a = copies(small)[0]; mark = os.path.join(d, a, "complete.json")
+    old = lambda t: [os.utime(x, (t, t)) for x in (mark, os.path.join(d, a))]; now = store.time.time()
+    old(1); go(small, "cdli:all"); assert os.stat(mark).st_mtime > now - 60                       # opening it marks it
+    os.utime(os.path.join(d, a), (1, 1)); monkeypatch.setattr(store, "_code", lambda m: "2"); go(small, "cdli:all"); assert a in copies(small)
+    old(now - 80000); monkeypatch.setattr(store, "_code", lambda m: "3"); go(small, "cdli:all"); assert a in copies(small)      # under a day
+    old(now - 90000); monkeypatch.setattr(store, "_code", lambda m: "4"); go(small, "cdli:all"); assert a not in copies(small)
+
+
+def test_a_longer_file_is_damage_too(small):
+    go(small, "cdli:all"); q = os.path.join(small, "store", "cdli", copies(small)[0], "0000", "words.parquet"); open(q, "ab").write(b"x"); f = store.pathlib.Path(q).parents[1]; assert store._whole(f) is None
+
+
+def test_a_copy_that_cannot_be_marked_still_works(small, monkeypatch):
+    go(small, "cdli:all"); monkeypatch.setattr(store.os, "utime", lambda *a: (_ for _ in ()).throw(PermissionError(13, "no"))); assert len(go(small, "cdli:all")["words"]) == 4
+
+
+def test_glossary_makes_its_folder(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(oracc, "glossary", lambda *a, **k: pd.DataFrame({"a": [1]}), raising=False); out = tmp_path / "new" / "x.csv"
+    assert cli.main(["glossary", "rinap/rinap4", "--out", str(out)]) == 0 and out.exists()
+
+
+def test_words_may_not_be_missing_when_read(with_toy):
+    m = cl.SOURCES["toy"]; one = m.read
+    def bad(item, cache):
+        t = one(item, cache)
+        for k in ("words", "lemmas", "signs"): t[k] = t[k].assign(word_index=t[k].word_index + 1)
+        return t
+    m.read = bad
+    with pytest.raises(ValueError, match="skips"): cl.load("toy:a")

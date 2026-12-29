@@ -248,7 +248,7 @@ def select(tags, items):
     """The tablets the items stand for; None for all."""
     if "all" in items: return None
     langs = set(items) & set(LANGS); want = set(items) - langs; lost = want - set(tags.text_id)
-    if lost: raise KeyError(f"not in CDLI's bulk copy: {sorted(lost)[:5]}")
+    if lost: raise ValueError(f"not in CDLI's bulk copy: {sorted(lost)[:5]}")
     return want | set(tags.text_id[tags.marked.isin(langs)])
 
 
