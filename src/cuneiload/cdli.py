@@ -177,7 +177,7 @@ def _fingerprint(path):
 
 
 def _twice(path):
-    """Numbers that occur more than once, and which copy to take: the one with most lines. {number: (copy, copies)}"""
+    """Numbers that occur more than once, and which copy to take: the one with most words. {number: (copy, copies)}"""
     seen = {}
     for tid, lines in _heads(path): seen.setdefault(tid, []).append(lines)
     return {t: (n.index(max(n)), len(n)) for t, n in seen.items() if len(n) > 1}
@@ -190,7 +190,7 @@ def _heads(path):
             if l[0] == "&":
                 if cur: yield cur, n
                 m = _TEXT.match(l); cur, n = m[1] if m else None, 0
-            elif l[0] not in "#$@>|\n": n += 1
+            elif l[0] not in "#$@>|\n": n += len(l.split()) - 1
     if cur: yield cur, n
 
 
@@ -235,7 +235,7 @@ def parts(cache=core.DEFAULT_CACHE):
             at[tid] = at.get(tid, -1) + 1
             if at[tid] != twice[tid][0]: continue
         seen.add(tid); w, s, lang, _ = parse_text(tid, lines); words += w; signs += s; tags.append((tid, lang))
-        texts.append((tid, {"designation": _TEXT.match(lines[0])[2].strip() or None, "language": lang, "has_edition": bool(w), "raw": {"atf": "\n".join(lines)}}, C.pop(tid, None)))
+        texts.append((tid, {"designation": _TEXT.match(lines[0])[2].strip() or None, "language": LANGS.get(lang, lang), "has_edition": bool(w), "raw": {"atf": "\n".join(lines)}}, C.pop(tid, None)))
         if len(texts) == PART: yield out(); texts, words, signs, tags = [], [], [], []
     for tid in list(C):
         if tid in seen: continue

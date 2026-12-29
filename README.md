@@ -10,7 +10,7 @@ Loads cuneiform texts into one set of tables (pandas DataFrames, also written as
 | `signs` | sign | sign_value, sign_type, damage, flags, utf8 (the cuneiform character) |
 | `sources` | source and project | snapshot (build date), licence, and what the source does and does not record |
 
-**An empty cell means the source gives nothing there.** `sources.records_damage`, `records_lemmas` and so on say whether it could have. The full rules are in `schema.py`, and every load is checked against them.
+**An empty cell means the source gives nothing there.** `sources.records_damage`, `records_lemmas` and so on say whether it could have. The full rules are in `schema.py`, and every source is checked against them when it is read.
 
 ## Install
 ```bash
@@ -22,7 +22,7 @@ pip install .
 import cuneiload as cl
 
 cl.available("oracc")                                   # what can be loaded
-c = cl.load("cdli:P270838", "cdli:akk")                 # tablets by number, or every Akkadian text
+c = cl.load("cdli:P270838", "cdli:akk")                 # tablets by number, or all transliterations marked as Akkadian
 t = cl.load("oracc:rinap/rinap4", "oracc:saao/saa01")   # downloads once, then reads from the cache
 t["words"].head()
 
@@ -34,22 +34,25 @@ cl.versions(t)                                          # what was loaded and wh
 ```
 
 ## Big loads
-The first time you load something, it is read from the raw files and a compact copy is saved in `<cache>/store`. For CDLI this takes about 3 minutes and 1.4 GB of memory, once. After that only what you ask for is read:
+The first time you load something, it is read from the raw files and a compact copy is saved in `<cache>/store`. For CDLI this takes about 3 minutes and 1.6 GB of memory, once. After that only what you ask for is read:
 
 ```python
-cl.load("cdli:all", where={"period": "Old Babylonian", "genre": ["Letter", "Legal"]})   # columns of texts that begin so
-cl.load("cdli:all", raw=False)                  # without the source's own text: the smallest whole load
+cl.load("cdli:all", where={"period": "Old Babylonian", "genre": ["Letter", "Legal"]})   # columns of texts that begin so, whatever the capitals
+cl.load("cdli:all", compact=True, raw=False)    # the smallest whole load: no original text, repetition stored once
 for t in cl.batches("cdli:all", texts=2000):    # whole texts, a batch at a time
     ...
 ```
 
 | CDLI, after the first time | time | highest memory | the tables themselves |
 |---|---|---|---|
-| everything (353,000 texts, 6.8 million words) | 14 s | 2.9 GB | 0.9 GB |
-| everything, `raw=False` | 13 s | 2.6 GB | 0.5 GB |
-| everything, in batches | 30 s | 0.6 GB | |
+| everything (353,000 texts, 6.8 million words) | 5 s | 4.5 GB | 2.5 GB |
+| everything, `compact=True` | 14 s | 2.9 GB | 0.9 GB |
+| everything, `compact=True, raw=False` | 13 s | 2.6 GB | 0.5 GB |
+| everything, in batches | 14 s | 0.7 GB | |
 
-Columns with much repetition come as **pandas categories**. They compare, filter and group like strings, but a value that is not in the list cannot be assigned, and `+` does not join them: use `df.col.astype(str)`, or load with `compact=False`.
+**`compact=True`** makes repetitive columns pandas *categories*. Use it for big loads, with care: two such columns cannot be compared with each other, a value not in the list cannot be filled in or assigned, and `value_counts()` after filtering also lists what is no longer there. `df.col.astype(str)` gives strings back.
+
+A copy is made again when its raw files or the code change. If the cache cannot be written to, everything is read into memory each time, with a warning.
 
 Command line:
 ```bash
@@ -82,9 +85,10 @@ Use **sub-project** names (`rinap/rinap4`, `saao/saa01`): umbrella projects can 
 - **Where it comes from:** CDLI's bulk copy on GitHub (240 MB, downloaded once). Its README gives August 2022 as the last update. CDLI's site asks programs not to fetch its text files one by one, and this package does not.
 - **Notation** is turned into Oracc's, so one search works on both: `sz` is `š`, `e2` is `e₂`, `_lugal_` is `LUGAL`, `{disz}` before a name is `{m}`. The original lines are in `texts.raw`.
 - **More flags:** `<` supplied by the editor, `<<` to be deleted, `(` a sign that may not be there, `...` a break of unknown length.
+- **`cdli:akk`** means marked `akk` in the transliteration. The catalogue also calls some 72,000 other tablets Akkadian, nearly all without a transliteration: `cl.load("cdli:all", where={"language": "Akkadian"})`. The two do not always agree.
 - **Sumerian:** word-signs are not marked, so nearly all signs are `syllabic`. In some Sumerian texts CDLI's underscores mean Akkadian words instead; these come out as word-signs.
 - **Mistakes in the source:** about 4,100 lines have an unpaired `_`, so which words are word-signs is a guess there. `cl.cdli.not_understood()` lists them, and the 126 lines that could not be read.
-- **About 50 tablet numbers occur twice** in the file. The longer copy is kept, and `not_understood()` lists them.
+- **About 50 tablet numbers occur twice** in the file. The copy with most words is kept, and `not_understood()` lists them.
 - **`cdli:all` also has about 218,000 tablets known only from the catalogue** (`has_edition` is False).
 - The same tablet in Oracc and CDLI is two editions and often reads differently. Both are kept. Link them by `texts.cdli_id`.
 
@@ -93,7 +97,7 @@ Use **sub-project** names (`rinap/rinap4`, `saao/saa01`): umbrella projects can 
 - **Other sources** (eBL, Hittite): to be added one version at a time.
 
 ## Code licence
-Apache License 2.0 (see `LICENSE`). The three test texts in `tests/fixtures/` are Oracc editions under CC BY-SA 3.0 (see `tests/fixtures/README.md`).
+Apache License 2.0 (see `LICENSE`). The test texts in `tests/fixtures/` are three Oracc editions under CC BY-SA 3.0 and three CDLI tablets with their catalogue rows (see `tests/fixtures/README.md`).
 
 ## Data licence
 CDLI: "may be freely copied, aggregated and re-used according to common and fair academic practice"; mention CDLI and https://cdli.earth.

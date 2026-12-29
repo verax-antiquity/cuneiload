@@ -1,7 +1,7 @@
 """The saved copy. Each source is read from its raw files once, a piece at a time, and kept as Parquet in <cache>/store.
 Loading then takes from it only the texts asked for. A piece is made again if its raw files or this package's code change.
 Repeated words ("syllabic", a tablet's number) are stored once and pointed to, on disk and in memory."""
-import hashlib, os, pathlib, shutil, sys
+import hashlib, inspect, json, os, pathlib, re, shutil, sys, tempfile, time, warnings
 import pandas as pd, pyarrow as pa, pyarrow.compute as pc, pyarrow.parquet as pq
 from . import schema
 
@@ -14,7 +14,9 @@ def to_arrow(df, name):
     d = {}
     for f in ARROW[name]:
         x = df[f.name]; x = x.astype(object).where(x.notna(), None) if f.type == pa.string() else x
-        a = pa.array(x, type=f.type, from_pandas=True); d[f.name] = a if f.type != pa.string() or f.name in PLAIN else a.dictionary_encode()
+        try: a = pa.array(x, type=f.type, from_pandas=True)
+        except (pa.ArrowInvalid, pa.ArrowTypeError) as e: raise ValueError(f"{name}.{f.name} should hold {f.type}: {e}") from e
+        d[f.name] = a if f.type != pa.string() or f.name in PLAIN else a.dictionary_encode()
     return pa.table(d)
 
 
@@ -34,43 +36,67 @@ def to_pandas(tables, name, compact):
 
 class Piece:
     """Part of a source: in memory, or saved in a folder."""
-    def __init__(self, tables=None, folder=None): self.t, self.folder = None if tables is None else {k: to_arrow(v, k) for k, v in tables.items()}, folder
+    def __init__(self, tables=None, folder=None, tags=None): self.t, self.folder, self._tags = None if tables is None else {k: to_arrow(v, k) for k, v in tables.items()}, folder, tags
 
     def get(self, name, ids=None, columns=None):
-        """An Arrow table; ids: only these texts."""
-        cols = columns or schema.COLUMNS[name]; want = None if ids is None or name == "sources" else pc.field("text_id").isin(pa.array(sorted(ids), pa.string()))
-        if self.t is not None: t = self.t[name].select(cols); return t if want is None else t.filter(want)
+        """An Arrow table. ids: only these texts, {project: text_ids}."""
+        cols = columns or schema.COLUMNS[name]; want = None
+        if ids is not None and name != "sources":
+            want = pc.scalar(False)
+            for p, x in ids.items(): want = want | ((pc.field("project") == p) & pc.field("text_id").isin(pa.array(sorted(x), pa.string())))
+        if self.t is not None: t = self.t[name]; return (t if want is None else t.filter(want)).select(cols)
         return pq.read_table(self.folder / f"{name}.parquet", columns=cols, filters=want, read_dictionary=[c for c in cols if ARROW[name].field(c).type == pa.string() and c not in PLAIN])
 
-    def tags(self): return pq.read_table(self.folder / "tags.parquet").to_pandas()
+    def tags(self): return self._tags if self.folder is None else pq.read_table(self.folder / "tags.parquet").to_pandas()
 
 
-def _code():
-    h = hashlib.sha256()
-    for f in sorted(pathlib.Path(__file__).parent.glob("*.py")): h.update(f.read_bytes())
+def _code(module):
+    """This package's code, and the source's own if it is not part of it."""
+    h = hashlib.sha256(); here = pathlib.Path(__file__).parent; own = getattr(module, "__file__", None)
+    for f in sorted(here.glob("*.py")) + ([pathlib.Path(own)] if own and pathlib.Path(own).parent != here else []): h.update(f.read_bytes())
     return h.hexdigest()
 
 
-def key(paths):
-    """Changes when the raw files or the code do."""
-    s = [(os.path.basename(p), os.stat(p).st_size, os.stat(p).st_mtime_ns) for p in paths]; return hashlib.sha256(repr((s, _code())).encode()).hexdigest()[:20]
+def key(name, paths, module):
+    """Changes when the item, its raw files or the code do."""
+    s = [(os.path.basename(p), os.stat(p).st_size, os.stat(p).st_mtime_ns) for p in paths]; return hashlib.sha256(repr((name, s, _code(module))).encode()).hexdigest()[:20]
 
 
-def _save(tables, folder, tags=None):
-    schema.validate(tables); folder.mkdir(parents=True)
+def _save(tables, folder, tags):
+    folder.mkdir(parents=True)
     for k in schema.COLUMNS: pq.write_table(to_arrow(tables[k], k), folder / f"{k}.parquet", compression="zstd", row_group_size=50000)
     if tags is not None: pq.write_table(pa.Table.from_pandas(tags, preserve_index=False), folder / "tags.parquet")
 
 
-def pieces(cache, source, name, paths, make):
-    """The saved pieces of `name`, made now if need be. make() yields tables, or (tables, tags), one piece at a time."""
-    home = pathlib.Path(cache) / "store" / source; base = name.replace("/", "-"); want = home / f"{base}.{key(paths)}"
-    if not want.exists():
-        tmp = home / f"{base}.{os.getpid()}.part"; shutil.rmtree(tmp, ignore_errors=True)
+def _whole(folder):
+    """The pieces of a finished copy, or None if it is missing or lacks something."""
+    try: n = json.loads((folder / "complete.json").read_text())["pieces"]
+    except (OSError, ValueError, KeyError): return None
+    P = [folder / f"{i:04}" for i in range(n)]; return P if all((p / f"{k}.parquet").exists() for p in P for k in schema.COLUMNS) else None
+
+
+def pieces(cache, source, name, paths, make, module):
+    """The saved pieces of `name`, made now if need be. make() yields (tables, tags or None), one piece at a time.
+    Where nothing can be written, the pieces stay in memory. Several programs may do this at once: each makes its own copy and the first one stays."""
+    home = pathlib.Path(cache) / "store" / source; base = re.sub(r"[^\w-]", "-", name) + "~" + hashlib.sha256(name.encode()).hexdigest()[:8]; want = home / f"{base}.{key(name, paths, module)}"; P = _whole(want)
+    if P is None:
+        def made():
+            n = 0
+            for n, (t, tags) in enumerate(make(), 1): yield schema.validate(t), tags
+            if not n: raise ValueError(f"{source}:{name} gave no texts")
+        try: home.mkdir(parents=True, exist_ok=True); tmp = pathlib.Path(tempfile.mkdtemp(prefix=f"{base}.", suffix=".part", dir=home))
+        except OSError as e: warnings.warn(f"cannot save a compact copy in {home} ({e.strerror}); reading {source}:{name} into memory each time"); return [Piece(t, tags=g) for t, g in made()]
         try:
-            for n, x in enumerate(make()): _save(*(x if isinstance(x, tuple) else (x,))[:1], tmp / f"{n:04}", *(x[1:] if isinstance(x, tuple) else ())); print(f"\r{source}: saving a compact copy of {name}, part {n + 1} (once only)", end="", file=sys.stderr, flush=True)
-            print(file=sys.stderr); old = [p for p in home.glob(f"{base}.*") if p != tmp and not p.name.endswith(".part") and p.name.rpartition(".")[0] == base]
-            if not want.exists(): os.replace(tmp, want)
-            for p in old: shutil.rmtree(p, ignore_errors=True)            # copies made from older files or code
+            for n, (t, g) in enumerate(made()): _save(t, tmp / f"{n:04}", g); print(f"\r{source}: saving a compact copy of {name}, part {n + 1} (once only)", end="", file=sys.stderr, flush=True)
+            print(file=sys.stderr); (tmp / "complete.json").write_text(json.dumps({"item": name, "pieces": n + 1})); os.chmod(tmp, 0o755)
+            if _whole(want) is None:
+                if want.exists(): shutil.rmtree(want, ignore_errors=True)       # damaged
+                try: os.replace(tmp, want)
+                except OSError:
+                    if _whole(want) is None: raise                             # else another program was quicker
         finally: shutil.rmtree(tmp, ignore_errors=True)
-    return [Piece(folder=p) for p in sorted(want.iterdir())]
+        for p in home.iterdir():                                                # copies made from older files or code, and what a killed run left
+            if p != want and re.fullmatch(re.escape(base) + r"\.[0-9a-f]{20}", p.name) or p.name.endswith(".part") and time.time() - p.stat().st_mtime > 86400: shutil.rmtree(p, ignore_errors=True)
+        P = _whole(want)
+        if P is None: raise OSError(f"the saved copy {want} was removed while in use; try again")
+    return [Piece(folder=p) for p in P]

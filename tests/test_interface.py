@@ -14,6 +14,10 @@ def test_names_must_say_the_source():
     with pytest.raises(TypeError): cl.register(types.ModuleType("half"))
 
 
+def test_strings_unless_asked(tables):
+    w = cl.text.first_lemmas(tables, tables["words"]); assert not any(isinstance(d, pd.CategoricalDtype) for t in tables.values() for d in t.dtypes); (w.form == w.lemma).any(); w.lemma.fillna("")
+
+
 def test_not_in_cache(tmp_path):
     with pytest.raises(FileNotFoundError): cl.load("oracc:saao/saa01", cache=str(tmp_path), download=False)
 

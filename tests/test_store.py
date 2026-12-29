@@ -24,12 +24,12 @@ def test_compact_and_plain_hold_the_same(cache):
 
 @pytest.mark.parametrize("n", [1, 2, 100])
 def test_batches_add_up_to_the_whole(cache, n, monkeypatch):
-    whole = cl.load(*ALL, cache=cache, download=False); B = list(cl.batches(*ALL, cache=cache, download=False, texts=n)); assert all(len(b["texts"]) <= n for b in B); [schema.validate(b) for b in B]
+    whole = cl.load(*ALL, cache=cache, download=False, compact=n == 2); B = list(cl.batches(*ALL, cache=cache, download=False, texts=n, compact=n == 2)); assert all(len(b["texts"]) <= n for b in B); [schema.validate(b) for b in B]
     for k in ("texts", "words", "lemmas", "signs"): by = schema.KEY + [c for c in ("word_index", "lemma_index", "sign_index") if c in whole[k]]; assert same(pd.concat([schema.plain(b[k]) for b in B]).sort_values(by), schema.plain(whole[k]).sort_values(by))      # texts come in catalogue order
 
 
 def test_small_pieces_give_the_same(own, cache, monkeypatch):
-    monkeypatch.setattr(cdli, "PART", 1); a = cl.load("cdli:all", cache=own, download=False); assert len(os.listdir(next((p for p in os.scandir(own + "/store/cdli"))).path)) == 3
+    monkeypatch.setattr(cdli, "PART", 1); a = cl.load("cdli:all", cache=own, download=False); assert len([x for x in os.listdir(next(os.scandir(own + "/store/cdli")).path) if x.isdigit()]) == 3
     b = cl.load("cdli:all", cache=cache, download=False); assert all(same(a[k], b[k]) for k in a)
 
 

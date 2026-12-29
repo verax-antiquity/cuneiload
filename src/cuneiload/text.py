@@ -20,7 +20,7 @@ def lines(tables, text_id, field="form", missing="_", project=None, source=None)
     for col, want in (("source", source), ("project", project)):
         if len(w): w = w[w[col] == (want or w[col].iloc[0])]
     w = first_lemmas(tables, w).sort_values("word_index"); out = []
-    for lab, g in w.groupby("line_ref", sort=False, dropna=False): out.append((lab, " ".join(x if isinstance(x, str) and x else missing for x in g[FIELDS[field]])))
+    for _, g in w.groupby((w.position == 0).cumsum(), sort=False): lab = g.line_ref.iloc[0]; out.append((lab, " ".join(x if isinstance(x, str) and x else missing for x in g[FIELDS[field]])))
     return out
 
 
@@ -39,9 +39,11 @@ def to_conllu(tables, path, text_ids=None):
     multi = w[KEY].drop_duplicates().duplicated("text_id").any()   # copies from several projects or sources
     clean = lambda x: "_" if not isinstance(x, str) or not x else x.replace(" ", "_")
     with open(path, "w", encoding="utf-8") as f:
-        for (src, proj, tid, lab), g in w.groupby(KEY + ["line_ref"], sort=False, dropna=False):
+        times = {}
+        for _, g in w.groupby((w.position == 0).cumsum(), sort=False):       # by line, not by label: some texts use a label twice
+            src, proj, tid, lab = g.iloc[0][KEY + ["line_ref"]]; k = (src, proj, tid, lab if isinstance(lab, str) else None); times[k] = n = times.get(k, 0) + 1
             pre = f"{src}:" + proj.replace("/", "-") + ":" if multi else ""
-            f.write(f"# sent_id = {pre}{tid}.{clean(lab)}\n")
+            f.write(f"# sent_id = {pre}{tid}.{clean(lab)}{f"#{n}" if n > 1 else ""}\n")
             for i, r in enumerate(g.itertuples(), 1):
                 misc = "|".join(f"{k}={clean(v)}" for k, v in (("Gw", r.guideword), ("Norm", r.norm), ("Damage", r.damage))
                                 if isinstance(v, str) and v)

@@ -31,7 +31,7 @@ def empty(name): return pd.DataFrame(columns=COLUMNS[name])
 def concat(parts):
     """Join several sets of tables into one."""
     parts = list(parts)
-    out = {k: pd.concat([p[k] for p in parts], ignore_index=True) if parts else empty(k) for k in COLUMNS}
+    out = {k: pd.concat([plain(p[k]) for p in parts], ignore_index=True) if parts else empty(k) for k in COLUMNS}; out["sources"] = out["sources"].drop_duplicates(["source", "project"], ignore_index=True)
     for k, cols in (("words", ["word_index", "position"]), ("lemmas", ["word_index", "lemma_index"]), ("signs", ["word_index", "sign_index"])):
         for c in cols: out[k][c] = out[k][c].astype("int64")
     return out

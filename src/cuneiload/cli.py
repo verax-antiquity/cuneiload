@@ -1,5 +1,5 @@
 """Command line: cuneiload sources | list | load | glossary | conllu."""
-import argparse, sys
+import argparse, os, sys
 from . import api, core, oracc, schema, text
 
 
@@ -17,11 +17,12 @@ def main(argv=None):
     if a.cmd == "list": print("\n".join(api.available(a.source))); return 0
     if a.cmd == "glossary":
         name = a.project.removeprefix("oracc:"); df = oracc.glossary(name, a.cache); out = a.out or name.replace("/", "-") + "-glossary.csv"; df.to_csv(out, index=False); print(f"{out}: {len(df):,} rows"); return 0
-    t = api.load(*a.items, cache=a.cache, download=not a.no_download, where={"period": a.period} if a.period else None)
+    try: t = api.load(*a.items, cache=a.cache, download=not a.no_download, where={"period": a.period} if a.period else None)
+    except (ValueError, KeyError, FileNotFoundError) as e: ap.exit(2, f"cuneiload: {e.args[0]}\n")
     if a.cmd == "load":
         schema.to_parquet(t, a.out)
         for k, df in t.items(): print(f"{k}: {len(df):,} rows")
-    else: text.to_conllu(t, a.out); print(a.out)
+    else: os.makedirs(os.path.dirname(a.out) or ".", exist_ok=True); text.to_conllu(t, a.out); print(a.out)
     for k, v in api.versions(t).items(): print(f"{k}: built {v}")
     return 0
 

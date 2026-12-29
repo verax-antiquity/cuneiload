@@ -1,0 +1,139 @@
+"""Faults found by a separate review of 2.2 (2026-12-29), and the planted faults that the tests then missed."""
+import json, multiprocessing, os, shutil, types, zipfile
+import pandas as pd, pytest
+import cuneiload as cl
+from cuneiload import cdli, cli, oracc, schema, store
+
+CAT = "id_text,designation,language,period,genre\n1,one,Akkadian,Old Babylonian (ca. 1900-1600 BC),Letter\n2,two,,Ur III,legal\n3,only listed,Akkadian,Old Babylonian (ca. 1900-1600 BC),Letter\n4,four,Sumerian,Ur III,Legal\n"
+ATF = "&P000001 = one\n#atf: lang akk\n@obverse\n1. a-na\n@reverse\n1. _lugal_\n\n&P000002 = two\n#atf: lang akk\n1. ba\n\n&P000004 = four\n#atf: lang sux\n1. lugal\n\n"
+
+
+@pytest.fixture
+def small(tmp_path):
+    d = tmp_path / "cdli"; d.mkdir(); (d / cdli.CAT).write_text(CAT); (d / cdli.ATF).write_text(ATF); return str(tmp_path)
+
+
+def go(cache, *names, **kw): return cl.load(*names, cache=cache, download=False, **kw)
+def ids(t): return sorted(t["texts"].text_id)
+
+
+def test_items_and_catalogue(small):
+    t = go(small, "cdli:all"); assert ids(t) == ["P000001", "P000002", "P000003", "P000004"]; e = t["texts"].set_index("text_id").has_edition; assert not e["P000003"] and e["P000001"]
+    assert ids(go(small, "cdli:akk", "cdli:P000004", "cdli:P000001", "cdli:akk")) == ["P000001", "P000002", "P000004"]; assert list(t["texts"].set_index("text_id").language[["P000001", "P000002"]]) == ["Akkadian", "Akkadian"]
+
+
+def test_where(small):
+    w = lambda **k: ids(go(small, "cdli:all", where=k))
+    assert w(has_edition=True) == ["P000001", "P000002", "P000004"] and w(has_edition=False) == ["P000003"] and w(genre="LEGAL") == ["P000002", "P000004"] and w(period="Babylonian") == [] and w(ruler=None) == ids(go(small, "cdli:all")) and w(period="Ur III", genre=["Letter", "legal"]) == ["P000002", "P000004"]
+    for bad in ({"has_edition": "yes"}, {"period": 3}):
+        with pytest.raises(ValueError, match="where"): go(small, "cdli:all", where=bad)
+    with pytest.raises(ValueError): next(cl.batches("cdli:all", texts=0, cache=small, download=False))
+
+
+def project(cache, name, texts):
+    """An Oracc zip with one-word texts: {id: (word, catalogue entry)}"""
+    p = oracc.zip_path(name, cache); os.makedirs(os.path.dirname(p), exist_ok=True)
+    with zipfile.ZipFile(p, "w") as z:
+        z.writestr(f"{name}/metadata.json", "{}"); z.writestr(f"{name}/catalogue.json", json.dumps({"members": {t: c for t, (w, c) in texts.items()}}))
+        for t, (w, c) in texts.items():
+            if w: z.writestr(f"{name}/corpusjson/{t}.json", json.dumps({"textid": t, "cdl": [{"node": "l", "ref": f"{t}.1", "f": {"form": w, "lang": "akk", "cf": w, "gdl": [{"v": w}]}}]}))
+
+
+def test_project_names(tmp_path):
+    c = str(tmp_path); project(c, "aemw/alalakh/idrimi", {"P1": ("a", {})}); assert cl.cached(c) == ["oracc:aemw/alalakh/idrimi"]; assert len(go(c, "oracc:aemw/alalakh/idrimi")["words"]) == 1
+    with pytest.raises(ValueError, match="no project"): oracc.read("aemw/alalakh-idrimi", c)
+    with pytest.raises(FileNotFoundError): go(c, "oracc:aemw-alalakh-idrimi")
+
+
+def test_oracc_rules_through_load(tmp_path):
+    c = str(tmp_path); note = {"notes": "edited twice in the SAA series: SAA 5 10 (P1) and SAA 19 20 (P2)"}; project(c, "saao/saa05", {"P1": ("x", note), "P9": ("a", {"period": "Old"})}); project(c, "saao/saa19", {"P2": ("y", {}), "P9": ("b", {"period": "New"})}); N = ("oracc:saao/saa05", "oracc:saao/saa19")
+    t = go(c, *N); assert sorted(t["words"].form) == ["a", "y"] and sorted(t["signs"].sign_value) == ["a", "y"] and sorted(t["lemmas"].lemma) == ["a", "y"] and t["texts"].set_index("text_id").superseded_by["P1"] == "P2"
+    assert sorted(go(c, *N[::-1])["words"].form) == ["b", "y"]; assert sorted(go(c, *N, options={"oracc": {"keep_shared": True, "keep_superseded": True}})["words"].form) == ["a", "b", "x", "y"]
+    k = {"oracc": {"keep_shared": True}}; assert list(go(c, *N, options=k, where={"period": "New"})["words"].form) == ["b"]; assert sorted(f for b in cl.batches(*N, cache=c, download=False, options=k, texts=1) for f in b["words"].form) == ["a", "b", "y"]
+
+
+def test_two_projects_in_one_item(with_toy):
+    m = cl.SOURCES["toy"]; one = m.read; m.read = lambda item, cache: schema.concat([one("a", cache), one("b", cache)]); t = cl.load("toy:one"); assert len(t["words"]) == 4
+    B = list(cl.batches("toy:one", texts=1)); assert [len(b["words"]) for b in B] == [2, 2] and [b["words"].project.iloc[0] for b in B] == ["a", "b"]; assert set(cl.load("toy:one", where={"project": "a"})["words"].project) == {"a"}
+
+
+def copies(cache): return sorted(os.listdir(os.path.join(cache, "store", "cdli")))
+
+
+def test_a_damaged_copy_is_made_again(small):
+    whole = len(go(small, "cdli:all")["words"]); f = os.path.join(small, "store", "cdli", copies(small)[0]); os.remove(os.path.join(f, "0000", "signs.parquet")); open(os.path.join(f, ".DS_Store"), "w").close(); assert len(go(small, "cdli:all")["signs"]) == 5 and len(go(small, "cdli:all")["words"]) == whole and len(copies(small)) == 1
+
+
+def test_code_changes_and_other_folders(small, monkeypatch):
+    go(small, "cdli:all"); first = copies(small); os.mkdir(os.path.join(small, "store", "cdli", "all.mybackup")); monkeypatch.setattr(store, "_code", lambda m: "new"); go(small, "cdli:all"); now = copies(small); assert "all.mybackup" in now and len(now) == 2 and first[0] not in now
+
+
+def test_a_sources_own_code_counts(tmp_path):
+    f = tmp_path / "m.py"; f.write_text("x"); m = types.SimpleNamespace(__file__=str(f)); a = store._code(m); f.write_text("y"); assert store._code(m) != a
+
+
+def test_other_items_keep_their_copies(cache):
+    go(cache, "oracc:rinap/rinap4"); go(cache, "oracc:saao/saa01"); assert len(os.listdir(os.path.join(cache, "store", "oracc"))) == 2
+
+
+def _load(a): c, wait = a; wait.wait(); return len(cl.load("cdli:all", cache=c, download=False)["words"])
+
+
+def test_several_programs_at_once(small):
+    x = multiprocessing.get_context("fork")
+    with x.Manager() as m, x.Pool(4) as p: b = m.Barrier(4); assert p.map(_load, [(small, b)] * 4, chunksize=1) == [4] * 4
+    assert len(copies(small)) == 1
+
+
+def test_nowhere_to_write(small, monkeypatch):
+    def no(*a, **k): raise PermissionError(13, "Permission denied")
+    monkeypatch.setattr(store.tempfile, "mkdtemp", no)
+    with pytest.warns(UserWarning, match="cannot save"): assert ids(go(small, "cdli:akk")) == ["P000001", "P000002"]
+
+
+def test_bad_tables_are_not_saved(small, monkeypatch):
+    real = cdli.parts
+    def bad(c):
+        for t, g in real(c): t["words"]["damage"] = "odd"; yield t, g
+    monkeypatch.setattr(cdli, "parts", bad)
+    with pytest.raises(ValueError, match="unknown damage"): go(small, "cdli:all")
+    assert copies(small) == []; monkeypatch.setattr(cdli, "parts", lambda c: iter(()))
+    with pytest.raises(ValueError, match="no texts"): go(small, "cdli:all")
+
+
+def test_same_label_twice(tmp_path, small):
+    p = os.path.join(small, "cdli", cdli.ATF); open(p, "a").write("&P000005 = x\n#atf: lang sux\n1. a\n1. ba\n"); t = go(small, "cdli:P000005"); assert cl.text.plain_text(t, "P000005") == "a\nba"
+    s = open(cl.text.to_conllu(t, tmp_path / "x")).read(); assert "P000005.1\n" in s and "P000005.1#2\n" in s and "Damage=none" in s
+
+
+def test_batches_join_again(small): schema.validate(schema.concat(cl.batches("cdli:all", texts=1, cache=small, download=False)))
+
+
+def test_command_line(small, tmp_path, capsys):
+    out = str(tmp_path / "new" / "x.conllu"); assert cli.main(["conllu", "cdli:all", "--period", "ur iii", "--cache", small, "--no-download", "--out", out]) == 0; s = open(out).read(); assert "P000004" in s and "P000001" not in s
+    with pytest.raises(SystemExit): cli.main(["load", "cdli:P999999", "--cache", small, "--no-download"])
+    assert "not in CDLI" in capsys.readouterr().err
+
+
+def test_wrong_type_names_the_column():
+    with pytest.raises(ValueError, match="words.line_ref"): store.to_arrow(schema.empty("words").reindex(range(1)).assign(line_ref=[3]), "words")
+
+
+def test_same_size_edit_is_noticed(small):
+    go(small, "cdli:all"); p = os.path.join(small, "cdli", cdli.ATF); open(p, "w").write(ATF.replace("1. ba", "1. bu")); os.utime(p, ns=(1, 1)); assert "bu" in set(go(small, "cdli:all")["words"].form)
+
+
+def test_names_that_look_alike_keep_apart(tmp_path, with_toy):
+    f = tmp_path / "raw"; f.write_text("x"); m = cl.SOURCES["toy"]; make = lambda: [(m.read("one", None), None)]
+    for n in ("a/b", "a-b", "a/b"): store.pieces(str(tmp_path), "toy", n, [str(f)], make, m)
+    assert len(os.listdir(tmp_path / "store" / "toy")) == 2
+
+
+def test_repeats(small, with_toy):
+    assert len(cl.load("toy:one", "toy:one")["words"]) == 2; m = cl.SOURCES["toy"]; one = m.read; m.read = lambda item, cache: one("one", cache); m.cached = lambda cache: ["one", "two"]
+    with pytest.raises(ValueError, match="twice in one project"): cl.load("toy:one", "toy:two")
+    with pytest.raises(ValueError): list(cl.batches("cdli:all", texts=-1, cache=small, download=False))
+
+
+def test_longest_copy_wherever_it_stands(small):
+    p = os.path.join(small, "cdli", cdli.ATF); open(p, "w").write("&P000001 = x\n1. a\n2. a\n\n&P000001 = x\n1. ba bu bi\n\n&P000001 = x\n1. e\n"); assert list(go(small, "cdli:P000001")["words"].form) == ["ba", "bu", "bi"]

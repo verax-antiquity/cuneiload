@@ -143,7 +143,9 @@ def read(project, cache=core.DEFAULT_CACHE): return read_project(zip_path(projec
 def read_project(zpath, project):
     """Read one project zip into the shared tables."""
     with zipfile.ZipFile(zpath) as z:
-        names = z.namelist(); js = lambda n: json.loads(z.read(n)) if n in names else None
+        names = z.namelist()
+        if not any(n.startswith(project + "/") for n in names): raise ValueError(f"{zpath} holds no project called {project!r}")
+        js = lambda n: json.loads(z.read(n)) if n in names else None
         meta = js(f"{project}/metadata.json") or {}; cat = (js(f"{project}/catalogue.json") or {}).get("members", {})
         words, lemmas, signs, edited = [], [], [], set(); pat = re.compile(re.escape(project) + r"/corpusjson/([^/]+)\.json$")
         for name in sorted(names):
@@ -153,7 +155,7 @@ def read_project(zpath, project):
             except ValueError: continue          # Oracc ships some empty files
             w, l, s = parse_text(doc, project); edited.add(m.group(1)); words += w; lemmas += l; signs += s
     texts = []
-    for tid, m in list(cat.items()) + [(x, None) for x in edited - set(cat)]:      # edited but not in the catalogue: kept, with nothing said about it
+    for tid, m in list(cat.items()) + [(x, None) for x in sorted(edited - set(cat))]:      # edited but not in the catalogue: kept, with nothing said about it
         row = {"source": SOURCE, "project": project, "text_id": tid, "cdli_id": tid if re.fullmatch(r"P\d{6}", tid) else None, "has_edition": tid in edited, "superseded_by": None,
                "url": f"http://oracc.org/{project}/{tid}", "raw": None if m is None else json.dumps(m, ensure_ascii=False)}
         texts.append(row | {col: (m or {}).get(k) for k, col in CAT_MAP.items()})
@@ -236,7 +238,7 @@ def cached(cache=core.DEFAULT_CACHE):
     """Projects whose zips are already in the cache, e.g. ['rinap/rinap1', 'saao/saa01', 'riao']."""
     d = os.path.join(cache, "oracc")
     if not os.path.isdir(d): return []
-    return sorted(f[:-4].replace("-", "/", 1) for f in os.listdir(d) if f.endswith(".zip"))
+    return sorted(f[:-4].replace("-", "/") for f in os.listdir(d) if f.endswith(".zip"))
 
 
 def tidy(t, keep_superseded=False, keep_shared=False):

@@ -47,6 +47,17 @@ def available(source): return [f"{source}:{x}" for x in SOURCES[source].availabl
 def cached(cache=None): return [f"{n}:{x}" for n, m in SOURCES.items() for x in m.cached(cache or core.DEFAULT_CACHE)]
 
 
+def _by(t): return {p: set(x.text_id) for p, x in t.groupby("project")}
+
+
+def _fits(col, want, name):
+    """Which cells begin with any of the wanted strings, whatever the capitals; True, False and None must be equal."""
+    want = [want] if want is None or not isinstance(want, (list, tuple, set)) else list(want)
+    if bad := [v for v in want if not (v is None or isinstance(v, (str, bool)))]: raise ValueError(f"where: {name} can be compared with strings, True, False or None, not {bad[0]!r}")
+    if name == "has_edition" and any(isinstance(v, str) for v in want): raise ValueError("where: has_edition is True or False")
+    text = tuple(v.lower() for v in want if isinstance(v, str)); return [(isinstance(x, str) and bool(text) and x.lower().startswith(text)) or (pd.isna(x) and None in want) or (not isinstance(x, str) and not pd.isna(x) and any(isinstance(v, bool) and v == x for v in want)) for x in col]
+
+
 def _plan(names, cache, download, options, where, raw):
     """What to take from where: [(piece, its texts, ids of texts whose words are wanted)]. The texts are a whole table if the source tidies, else only names."""
     cache = cache or core.DEFAULT_CACHE; items, plan = {}, []
@@ -61,9 +72,9 @@ def _plan(names, cache, download, options, where, raw):
             if not download: raise FileNotFoundError(f"{s}:{i} is not in the cache {cache!r}")
             m.fetch(i, cache); have = m.cached(cache)
         if hasattr(m, "parts"):
-            P = store.pieces(cache, s, "all", m.files(None, cache), lambda: m.parts(cache)); T = [p.tags() for p in P]; ids = m.select(pd.concat(T, ignore_index=True), mine)
-            P = [(p, None if ids is None else set(t.text_id) & ids) for p, t in zip(P, T)]; P = [(p, x) for p, x in P if x is None or x]
-        elif hasattr(m, "files"): P = [(p, None) for i in mine for p in store.pieces(cache, s, i, m.files(i, cache), lambda i=i: [m.read(i, cache)])]
+            P = store.pieces(cache, s, "all", m.files(None, cache), lambda: m.parts(cache), m); T = [p.tags() for p in P]; ids = m.select(pd.concat(T, ignore_index=True), mine)
+            P = [(p, None if ids is None else {s: set(t.text_id) & ids}) for p, t in zip(P, T)]; P = [(p, x) for p, x in P if x is None or x[s]]
+        elif hasattr(m, "files"): P = [(p, None) for i in mine for p in store.pieces(cache, s, i, m.files(i, cache), lambda i=i: [(m.read(i, cache), None)], m)]
         else: P = [(store.Piece(schema.validate(m.read(i, cache))), None) for i in mine]
         tidy = getattr(m, "tidy", None); opts = (options or {}).get(s, {}); cols = schema.TEXTS if tidy else schema.KEY + [c for c in where or {} if c not in schema.KEY]; X = [store.to_pandas([p.get("texts", x, cols)], cols, False).assign(_piece=n) for n, (p, x) in enumerate(P)]
         t = pd.concat(X, ignore_index=True) if X else schema.empty("texts").assign(_piece=0); keep = None
@@ -71,28 +82,30 @@ def _plan(names, cache, download, options, where, raw):
         if tidy:
             none = pd.DataFrame(columns=schema.KEY); k = [p.get("words", x, schema.KEY).group_by(schema.KEY).aggregate([]) for p, x in P]; w = pd.concat([a.to_pandas().astype(str) for a in k], ignore_index=True) if k else none
             who = t[schema.KEY + ["_piece"]]; got = tidy({"texts": t[schema.TEXTS], "words": w, "lemmas": none, "signs": none, "sources": schema.empty("sources")}, **opts); t = got["texts"].merge(who, on=schema.KEY); keep = got["words"][schema.KEY].drop_duplicates()
-        for c, v in (where or {}).items(): t = t[[isinstance(x, str) and x.startswith((v,) if isinstance(v, str) else tuple(v)) for x in t[c]]]
+        for c, v in (where or {}).items(): t = t[_fits(t[c], v, c)]
         if t.duplicated(schema.KEY).any(): raise ValueError(f"{s}: the same text twice in one project")
         if tidy and not raw: t["raw"] = None
-        with_words = t[schema.KEY + ["_piece"]] if keep is None else t[schema.KEY + ["_piece"]].merge(keep, on=schema.KEY); ids = with_words.groupby("_piece").text_id.agg(set)
-        plan += [(P[n][0], x[cols], ids.get(n, set())) for n, x in t.groupby("_piece", sort=True)]
+        with_words = t[schema.KEY + ["_piece"]] if keep is None else t[schema.KEY + ["_piece"]].merge(keep, on=schema.KEY); ids = {n: _by(x) for n, x in with_words.groupby("_piece")}
+        plan += [(P[n][0], x[cols], ids.get(n, {})) for n, x in t.groupby("_piece", sort=True)]
     return plan
 
 
 def _tables(plan, compact, raw):
     """The five tables for a plan, piece by piece."""
-    texts = lambda p, x: store.to_arrow(x, "texts") if list(x) == schema.TEXTS else p.get("texts", set(x.text_id)) if raw else store.blank(p.get("texts", set(x.text_id), [c for c in schema.TEXTS if c != "raw"]), "raw", "texts")
+    texts = lambda p, x: store.to_arrow(x, "texts") if list(x) == schema.TEXTS else p.get("texts", _by(x)) if raw else store.blank(p.get("texts", _by(x), [c for c in schema.TEXTS if c != "raw"]), "raw", "texts")
     out = {"texts": store.to_pandas([texts(p, x) for p, x, _ in plan], "texts", compact)}
     for k in ("words", "lemmas", "signs"): out[k] = store.to_pandas([p.get(k, ids) for p, _, ids in plan if ids], k, compact)
     out["sources"] = store.to_pandas([p.get("sources") for p, _, _ in plan], "sources", False).drop_duplicates(["source", "project"], ignore_index=True)
     return {k: out[k] for k in schema.COLUMNS}
 
 
-def load(*names, cache=None, download=True, options=None, where=None, compact=True, raw=True):
+def load(*names, cache=None, download=True, options=None, where=None, compact=False, raw=True):
     """Load items of any sources into one set of tables: {'texts', 'words', 'lemmas', 'signs', 'sources'}.
 
-    where    only texts whose columns begin so, e.g. {"period": "Old Babylonian", "genre": ["Letter", "Legal"]}
-    compact  columns with much repetition are pandas categories, about a fifth of the memory. False gives plain strings
+    where    only texts whose columns begin so, whatever the capitals, e.g. {"period": "Old Babylonian", "genre": ["Letter", "Legal"]};
+             True, False and None (nothing given) must match exactly, e.g. {"has_edition": True}
+    compact  True: columns with much repetition become pandas categories, about a third of the memory for a big load, but they do not
+             behave like strings in everything (see the README)
     raw      False leaves texts.raw empty, which saves memory in big loads
     options  per source, e.g. {"oracc": {"keep_shared": True}}
 
@@ -100,11 +113,12 @@ def load(*names, cache=None, download=True, options=None, where=None, compact=Tr
     return _tables(_plan(names, cache, download, options, where, raw), compact, raw)
 
 
-def batches(*names, texts=2000, cache=None, download=True, options=None, where=None, compact=True, raw=True):
+def batches(*names, texts=2000, cache=None, download=True, options=None, where=None, compact=False, raw=True):
     """The same, a batch at a time: yields sets of tables of up to `texts` whole texts each. No text is split."""
+    if texts < 1: raise ValueError("texts: at least 1 in a batch")
     plan = _plan(names, cache, download, options, where, raw)
     for p, t, ids in plan:
-        for n in range(0, len(t), texts): x = t.iloc[n:n + texts]; yield _tables([(p, x, ids & set(x.text_id))], compact, raw)
+        for n in range(0, len(t), texts): x = t.iloc[n:n + texts]; yield _tables([(p, x, {q: s & ids.get(q, set()) for q, s in _by(x).items()})], compact, raw)
 
 
 def versions(tables):
