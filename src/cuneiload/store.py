@@ -70,15 +70,33 @@ def _save(tables, folder, tags):
 
 def _whole(folder):
     """The pieces of a finished copy, or None if it is missing or lacks something."""
-    try: n = json.loads((folder / "complete.json").read_text())["pieces"]
-    except (OSError, ValueError, KeyError): return None
-    P = [folder / f"{i:04}" for i in range(n)]; return P if all((p / f"{k}.parquet").exists() for p in P for k in schema.COLUMNS) else None
+    try:
+        size = json.loads((folder / "complete.json").read_text())["files"]
+        if not size or any((folder / f).stat().st_size != n for f, n in size.items()): return None
+    except (OSError, ValueError, KeyError, TypeError, AttributeError): return None
+    try: os.utime(folder / "complete.json")                                     # in use: see the clearing in pieces
+    except OSError: pass
+    return sorted({folder / f.split("/")[0] for f in size})
 
 
-def _age(p):
-    """Seconds since it was changed; 0 if another program has just taken it away."""
+DAY = 86400
+
+
+def _age(p, gone=0):
+    """Seconds since it was changed; `gone` if it is not there, as when another program has just taken it away."""
     try: return time.time() - p.stat().st_mtime
-    except FileNotFoundError: return 0
+    except OSError: return gone
+
+
+def _set_aside(folder):
+    """Remove a damaged copy, but put it back if another program has mended it in the meantime."""
+    aside = folder.with_name(folder.name + f".{os.getpid()}-{time.time_ns()}.part")
+    try: os.replace(folder, aside)
+    except OSError: return
+    if _whole(aside) is not None:
+        try: os.replace(aside, folder); return
+        except OSError: pass
+    shutil.rmtree(aside, ignore_errors=True)
 
 
 def pieces(cache, source, name, paths, make, module):
@@ -88,21 +106,21 @@ def pieces(cache, source, name, paths, make, module):
     if P is None:
         def made():
             n = 0
-            for n, (t, tags) in enumerate(make(), 1): yield schema.validate(t), tags
+            for n, (t, tags) in enumerate(make(), 1): yield schema.validate(t, whole=True), tags
             if not n: raise ValueError(f"{source}:{name} gave no texts")
         try: home.mkdir(parents=True, exist_ok=True); tmp = pathlib.Path(tempfile.mkdtemp(prefix=f"{base}.", suffix=".part", dir=home))
         except OSError as e: warnings.warn(f"cannot save a compact copy in {home} ({e.strerror}); reading {source}:{name} into memory each time"); return [Piece(t, tags=g) for t, g in made()]
         try:
             for n, (t, g) in enumerate(made()): _save(t, tmp / f"{n:04}", g); print(f"\r{source}: saving a compact copy of {name}, part {n + 1} (once only)", end="", file=sys.stderr, flush=True)
-            print(file=sys.stderr); (tmp / "complete.json").write_text(json.dumps({"item": name, "pieces": n + 1})); os.chmod(tmp, 0o755)
+            print(file=sys.stderr); (tmp / "complete.json").write_text(json.dumps({"item": name, "files": {f.relative_to(tmp).as_posix(): f.stat().st_size for f in sorted(tmp.rglob("*.parquet"))}})); os.chmod(tmp, 0o755)
             if _whole(want) is None:
-                if want.exists(): shutil.rmtree(want, ignore_errors=True)       # damaged
+                if want.exists(): _set_aside(want)                             # damaged
                 try: os.replace(tmp, want)
                 except OSError:
                     if _whole(want) is None: raise                             # else another program was quicker
         finally: shutil.rmtree(tmp, ignore_errors=True)
-        for p in home.iterdir():                                                # copies made from older files or code, and what a killed run left
-            if p != want and re.fullmatch(re.escape(base) + r"\.[0-9a-f]{20}", p.name) or p.name.endswith(".part") and _age(p) > 86400: shutil.rmtree(p, ignore_errors=True)
+        for p in home.iterdir():                                                # copies from older files or code, and what a killed run left, unless used in the last day
+            if (p != want and re.fullmatch(re.escape(base) + r"\.[0-9a-f]{20}", p.name) or p.name.endswith(".part")) and min(_age(p), _age(p / "complete.json", 1e9)) > DAY: shutil.rmtree(p, ignore_errors=True)
         P = _whole(want)
         if P is None: raise OSError(f"the saved copy {want} was removed while in use; try again")
     return [Piece(folder=p) for p in P]

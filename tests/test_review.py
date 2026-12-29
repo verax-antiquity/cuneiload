@@ -65,7 +65,8 @@ def test_a_damaged_copy_is_made_again(small):
 
 
 def test_code_changes_and_other_folders(small, monkeypatch):
-    go(small, "cdli:all"); first = copies(small); os.mkdir(os.path.join(small, "store", "cdli", "all.mybackup")); monkeypatch.setattr(store, "_code", lambda m: "new"); go(small, "cdli:all"); now = copies(small); assert "all.mybackup" in now and len(now) == 2 and first[0] not in now
+    go(small, "cdli:all"); first = copies(small); os.mkdir(os.path.join(small, "store", "cdli", "all.mybackup")); monkeypatch.setattr(store, "_code", lambda m: "new"); go(small, "cdli:all"); assert len(copies(small)) == 3       # the older copy may still be in use
+    monkeypatch.setattr(store, "_code", lambda m: "newer"); monkeypatch.setattr(store, "DAY", -1); go(small, "cdli:all"); now = copies(small); assert "all.mybackup" in now and len(now) == 2 and first[0] not in now
 
 
 def test_a_sources_own_code_counts(tmp_path):
@@ -111,7 +112,7 @@ def test_batches_join_again(small): schema.validate(schema.concat(cl.batches("cd
 
 def test_command_line(small, tmp_path, capsys):
     out = str(tmp_path / "new" / "x.conllu"); assert cli.main(["conllu", "cdli:all", "--period", "ur iii", "--cache", small, "--no-download", "--out", out]) == 0; s = open(out).read(); assert "P000004" in s and "P000001" not in s
-    with pytest.raises(SystemExit): cli.main(["load", "cdli:P999999", "--cache", small, "--no-download"])
+    assert cli.main(["load", "cdli:P999999", "--cache", small, "--no-download"]) == 2
     assert "not in CDLI" in capsys.readouterr().err
 
 
@@ -143,3 +144,74 @@ def test_another_programs_folder_may_vanish(small, monkeypatch):
     d = os.path.join(small, "store", "cdli"); os.makedirs(d); real = store.pathlib.Path.iterdir
     monkeypatch.setattr(store.pathlib.Path, "iterdir", lambda self: iter([*real(self), self / "all.gone.part"])); assert len(go(small, "cdli:all")["words"]) == 4
     old = os.path.join(d, "all.dead.part"); os.mkdir(old); os.utime(old, (1, 1)); monkeypatch.setattr(store, "_code", lambda m: "new"); go(small, "cdli:all"); assert not os.path.exists(old)
+
+
+def test_lines_survive_filtering(small, tmp_path):
+    p = os.path.join(small, "cdli", cdli.ATF); open(p, "w").write("&P000001 = x\n1. a ba\n1. bu bi\n2. e\n\n&P000002 = y\n1. u i\n"); t = go(small, "cdli:P000001", "cdli:P000002"); w = t["words"]
+    t["words"] = w[~w.form.isin(["a", "bu", "u"])]; assert cl.text.plain_text(t, "P000001") == "ba\nbi\ne"
+    s = open(cl.text.to_conllu(t, tmp_path / "x")).read(); assert s.count("# sent_id") == 4 and "P000002.1\n" in s
+    t["words"] = w[::-1]; assert cl.text.plain_text(t, "P000001") == "a ba\nbu bi\ne"
+
+
+def test_same_text_in_two_projects_stays_apart(with_toy, tmp_path):
+    t = cl.load("toy:a", "toy:b"); s = open(cl.text.to_conllu(t, tmp_path / "x")).read(); assert "#2" not in s and s.count("# sent_id") == len(t["words"].groupby(["project", "text_id", "line_ref"]))
+
+
+def test_numbering_is_checked(small):
+    t = go(small, "cdli:P000001"); w = t["words"]; schema.validate(t, whole=True); schema.validate({**t, "words": w[1:], "lemmas": t["lemmas"][:0], "signs": t["signs"][:0]})
+    for bad in (w.assign(position=w.position + 1), w[1:], w.assign(word_index=w.word_index * 2)):
+        with pytest.raises(ValueError, match="position"): schema.validate({**t, "words": bad, "lemmas": t["lemmas"][:0], "signs": t["signs"][:0]}, whole=True)
+
+
+@pytest.mark.parametrize("how", ["cut", "empty", "tags", "json", "none", "zero"])
+def test_any_damage_is_mended(small, how):
+    whole = len(go(small, "cdli:all")["words"]); f = os.path.join(small, "store", "cdli", copies(small)[0]); q = os.path.join(f, "0000", "words.parquet"); c = os.path.join(f, "complete.json")
+    if how == "cut": b = open(q, "rb").read(); open(q, "wb").write(b[:len(b) // 2])
+    elif how == "empty": open(q, "w").close()
+    elif how == "tags": os.remove(os.path.join(f, "0000", "tags.parquet"))
+    elif how == "json": open(c, "w").write("[1]")
+    elif how == "none": os.remove(c)
+    else: open(c, "w").write('{"files": {}}')
+    assert len(go(small, "cdli:all")["words"]) == whole and len(copies(small)) == 1
+
+
+def test_a_quicker_program_wins(small, monkeypatch):
+    go(small, "cdli:all"); real = store._whole; seen = []
+    def late(f): seen.append(f); return None if len(seen) < 3 else real(f)      # looks missing until our own copy is ready
+    monkeypatch.setattr(store, "_whole", late); monkeypatch.setattr(store, "_set_aside", lambda f: None); assert len(go(small, "cdli:all")["words"]) == 4 and len(copies(small)) == 1
+
+
+def test_unknown_languages_stay(small): 
+    p = os.path.join(small, "cdli", cdli.ATF); open(p, "a").write("&P000009 = z\n#atf: lang zzz\n1. a\n"); t = go(small, "cdli:P000009")["texts"]; assert t.language[0] == "zzz"
+
+
+def test_command_line_errors(tmp_path, small, capsys, monkeypatch):
+    assert cli.main(["list", "nosuch"]) == 2 and "no source" in capsys.readouterr().err
+    monkeypatch.setattr(cl.core, "fetch", lambda *a, **k: pytest.fail("downloaded")); assert cli.main(["load", "oracc:rimanum", "--cache", str(tmp_path / "none"), "--no-download"]) == 2
+    monkeypatch.chdir(tmp_path); assert cli.main(["conllu", "cdli:all", "--cache", small, "--no-download", "--out", "here.conllu"]) == 0 and os.path.exists("here.conllu")
+
+
+def test_line_labels_and_gaps_in_numbering(small, monkeypatch):
+    p = os.path.join(small, "cdli", cdli.ATF); open(p, "w").write("&P000001 = x\n1. a ba\n2. bu bi\n3. e\n"); t = go(small, "cdli:P000001"); assert [l[0] for l in cl.text.lines(t, "P000001")] == ["1", "2", "3"]
+    t["words"].loc[4, "position"] = 3
+    with pytest.raises(ValueError, match="skips"): schema.validate(t, whole=True)
+    real = cdli.parts
+    def bad(c):
+        for u, g in real(c): u["words"] = u["words"][1:]; u["signs"] = u["signs"][u["signs"].word_index > 0]; yield u, g
+    monkeypatch.setattr(cdli, "parts", bad); monkeypatch.setattr(store, "_code", lambda m: "new")
+    with pytest.raises(ValueError, match="skips"): go(small, "cdli:P000001")
+
+
+def test_a_good_copy_is_not_set_aside(small):
+    go(small, "cdli:all"); f = store.pathlib.Path(small, "store", "cdli", copies(small)[0]); store._set_aside(f); assert store._whole(f); (f / "complete.json").write_text("x"); store._set_aside(f); assert copies(small) == []
+
+
+def test_compact_batches_join(small):
+    t = schema.concat([go(small, "cdli:all", compact=True)]); assert not any(isinstance(d, pd.CategoricalDtype) for x in t.values() for d in x.dtypes); schema.validate(schema.concat(cl.batches("cdli:all", texts=1, cache=small, download=False, compact=True)))
+
+
+def test_uncatalogued_texts_come_in_order(tmp_path):
+    c = str(tmp_path); T = {f"P{i}": ("a", {}) for i in range(100, 160)}; project(c, "x", T); z = oracc.zip_path("x", c)
+    with zipfile.ZipFile(z) as a: files = {n: a.read(n) for n in a.namelist() if "catalogue" not in n}
+    with zipfile.ZipFile(z, "w") as b: b.writestr("x/catalogue.json", '{"members": {}}'); [b.writestr(n, v) for n, v in files.items()]
+    assert list(go(c, "oracc:x")["texts"].text_id) == sorted(T)

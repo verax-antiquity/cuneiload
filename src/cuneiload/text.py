@@ -6,6 +6,11 @@ from .schema import KEY, plain
 FIELDS = {"form": "form", "lemma": "lemma", "norm": "norm"}
 
 
+def line_of(words):
+    """A number for each word's line, the same whichever words have been filtered out: where its line began in the text."""
+    return words.word_index - words.position
+
+
 def first_lemmas(tables, words):
     """Written words with their first dictionary word beside them (columns lemma, guideword, pos, norm)."""
     l = tables["lemmas"]; l = l[(l.lemma_index == 0) & l.text_id.isin(set(words.text_id))]
@@ -20,7 +25,7 @@ def lines(tables, text_id, field="form", missing="_", project=None, source=None)
     for col, want in (("source", source), ("project", project)):
         if len(w): w = w[w[col] == (want or w[col].iloc[0])]
     w = first_lemmas(tables, w).sort_values("word_index"); out = []
-    for _, g in w.groupby((w.position == 0).cumsum(), sort=False): lab = g.line_ref.iloc[0]; out.append((lab, " ".join(x if isinstance(x, str) and x else missing for x in g[FIELDS[field]])))
+    for _, g in w.groupby(line_of(w), sort=False): lab = g.line_ref.iloc[0]; out.append((lab, " ".join(x if isinstance(x, str) and x else missing for x in g[FIELDS[field]])))
     return out
 
 
@@ -40,10 +45,10 @@ def to_conllu(tables, path, text_ids=None):
     clean = lambda x: "_" if not isinstance(x, str) or not x else x.replace(" ", "_")
     with open(path, "w", encoding="utf-8") as f:
         times = {}
-        for _, g in w.groupby((w.position == 0).cumsum(), sort=False):       # by line, not by label: some texts use a label twice
-            src, proj, tid, lab = g.iloc[0][KEY + ["line_ref"]]; k = (src, proj, tid, lab if isinstance(lab, str) else None); times[k] = n = times.get(k, 0) + 1
+        for (src, proj, tid, _), g in w.groupby(KEY + [line_of(w)], sort=False):       # by line, not by label: some texts use a label twice
+            lab = g.line_ref.iloc[0]; k = (src, proj, tid, lab if isinstance(lab, str) else None); times[k] = n = times.get(k, 0) + 1
             pre = f"{src}:" + proj.replace("/", "-") + ":" if multi else ""
-            f.write(f"# sent_id = {pre}{tid}.{clean(lab)}{f"#{n}" if n > 1 else ""}\n")
+            again = f"#{n}" if n > 1 else ""; f.write(f"# sent_id = {pre}{tid}.{clean(lab)}{again}\n")
             for i, r in enumerate(g.itertuples(), 1):
                 misc = "|".join(f"{k}={clean(v)}" for k, v in (("Gw", r.guideword), ("Norm", r.norm), ("Damage", r.damage))
                                 if isinstance(v, str) and v)

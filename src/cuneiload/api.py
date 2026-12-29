@@ -10,7 +10,8 @@
 
 and one of these two ways of reading, both giving the five tables of schema.py:
 
-    read(item, cache)       one item. With files(item, cache), its raw files, a compact copy is saved
+    read(item, cache)       one item. With files(item, cache), its raw files, a compact copy is saved, and
+                            made again when one of them or the module itself changes (list helper modules there too)
   or, for a source that comes as one big file:
     parts(cache)            yields (tables, tags), a few thousand texts at a time; tags: a DataFrame of text_id and what select needs
     files(item, cache)      the raw files

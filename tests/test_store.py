@@ -42,7 +42,7 @@ def test_where_and_raw(cache):
 def test_made_once_and_again_when_the_file_changes(own, monkeypatch):
     made = []; real = cdli.parts; monkeypatch.setattr(cdli, "parts", lambda c: made.append(1) or real(c)); go = lambda: cl.load("cdli:P100003", cache=own, download=False)
     go(); go(); assert len(made) == 1
-    p = os.path.join(own, "cdli", cdli.ATF); s = open(p, encoding="utf-8").read(); open(p, "w", encoding="utf-8").write(s.replace("da-da-ga", "da-da-da-ga")); assert "da-da-da-ga" in set(go()["words"].form) and len(made) == 2; assert len(os.listdir(own + "/store/cdli")) == 1
+    p = os.path.join(own, "cdli", cdli.ATF); s = open(p, encoding="utf-8").read(); open(p, "w", encoding="utf-8").write(s.replace("da-da-ga", "da-da-da-ga")); assert "da-da-da-ga" in set(go()["words"].form) and len(made) == 2; monkeypatch.setattr(store, "DAY", -1); open(p, "a").write("\n"); go(); assert len(os.listdir(own + "/store/cdli")) == 1       # older ones go after a day unused
 
 
 def test_a_broken_conversion_leaves_nothing(own, monkeypatch):
