@@ -75,6 +75,12 @@ def _whole(folder):
     P = [folder / f"{i:04}" for i in range(n)]; return P if all((p / f"{k}.parquet").exists() for p in P for k in schema.COLUMNS) else None
 
 
+def _age(p):
+    """Seconds since it was changed; 0 if another program has just taken it away."""
+    try: return time.time() - p.stat().st_mtime
+    except FileNotFoundError: return 0
+
+
 def pieces(cache, source, name, paths, make, module):
     """The saved pieces of `name`, made now if need be. make() yields (tables, tags or None), one piece at a time.
     Where nothing can be written, the pieces stay in memory. Several programs may do this at once: each makes its own copy and the first one stays."""
@@ -96,7 +102,7 @@ def pieces(cache, source, name, paths, make, module):
                     if _whole(want) is None: raise                             # else another program was quicker
         finally: shutil.rmtree(tmp, ignore_errors=True)
         for p in home.iterdir():                                                # copies made from older files or code, and what a killed run left
-            if p != want and re.fullmatch(re.escape(base) + r"\.[0-9a-f]{20}", p.name) or p.name.endswith(".part") and time.time() - p.stat().st_mtime > 86400: shutil.rmtree(p, ignore_errors=True)
+            if p != want and re.fullmatch(re.escape(base) + r"\.[0-9a-f]{20}", p.name) or p.name.endswith(".part") and _age(p) > 86400: shutil.rmtree(p, ignore_errors=True)
         P = _whole(want)
         if P is None: raise OSError(f"the saved copy {want} was removed while in use; try again")
     return [Piece(folder=p) for p in P]

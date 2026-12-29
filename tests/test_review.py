@@ -137,3 +137,9 @@ def test_repeats(small, with_toy):
 
 def test_longest_copy_wherever_it_stands(small):
     p = os.path.join(small, "cdli", cdli.ATF); open(p, "w").write("&P000001 = x\n1. a\n2. a\n\n&P000001 = x\n1. ba bu bi\n\n&P000001 = x\n1. e\n"); assert list(go(small, "cdli:P000001")["words"].form) == ["ba", "bu", "bi"]
+
+
+def test_another_programs_folder_may_vanish(small, monkeypatch):
+    d = os.path.join(small, "store", "cdli"); os.makedirs(d); real = store.pathlib.Path.iterdir
+    monkeypatch.setattr(store.pathlib.Path, "iterdir", lambda self: iter([*real(self), self / "all.gone.part"])); assert len(go(small, "cdli:all")["words"]) == 4
+    old = os.path.join(d, "all.dead.part"); os.mkdir(old); os.utime(old, (1, 1)); monkeypatch.setattr(store, "_code", lambda m: "new"); go(small, "cdli:all"); assert not os.path.exists(old)
